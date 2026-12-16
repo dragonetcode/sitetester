@@ -1,0 +1,190 @@
+{
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const CAT = {seo: 'SEO (on-page)', geo: 'GEO (AI-zichtbaarheid)', sec: 'Beveiliging'};
+const ST = {good: 'In orde', warn: 'Kan beter', bad: 'Actie nodig', info: 'Info'};
+const LHN = {performance: 'Prestaties', accessibility: 'Toegankelijkheid', 'best-practices': 'Best practices', seo: 'SEO'};
+const cls = n => n == null ? 'info' : n >= 90 ? 'good' : n >= 50 ? 'warn' : 'bad';
+const clsAudit = s => s >= 0.9 ? 'good' : s >= 0.5 ? 'warn' : 'bad';
+let rep = null, list = [];
+const running = new Set();
+
+const api = async (q) => {
+  const r = await fetch('api.php?' + new URLSearchParams(q));
+  const j = await r.json().catch(() => ({error: 'Ongeldig antwoord van server (HTTP ' + r.status + ')'}));
+  if (!r.ok || j.error) throw new Error(j.error || 'Fout ' + r.status);
+  return j;
+};
+
+// Markdown-achtige links en `code` uit Lighthouse-teksten, na escapen
+const md = s => esc(s).replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>').replace(/`([^`]+)`/g, '<code>$1</code>');
+
+const advice = steps => {
+  steps = (steps || []).filter(Boolean);
+  if (!steps.length) return '';
+  return '<ol>' + steps.map(s => {
+    const [first, ...rest] = s.split('\n');
+    return '<li>' + md(first) + (rest.length ? '<pre>' + esc(rest.join('\n')) + '</pre>' : '') + '</li>';
+  }).join('') + '</ol>';
+};
+
+const details = d => {
+  if (!d || (Array.isArray(d) && !d.length)) return '';
+  if (typeof d === 'string') return '<div class="det"><pre>' + esc(d) + '</pre></div>';
+  return '<div class="det"><ul>' + d.slice(0, 40).map(x => '<li>' + esc(typeof x === 'string' ? x : 'H' + x.l + ': ' + x.t) + '</li>').join('') + '</ul></div>';
+};
+
+const itemHtml = it => `<details class="item ${it.status}" ${it.status === 'bad' ? 'open' : ''}>
+  <summary><span class="dot" title="${ST[it.status]}"></span><span class="t">${esc(it.title)} <span class="tag">${ST[it.status]}</span></span><span class="v">${esc(it.value)}</span></summary>
+  <div class="body">${advice(it.advice) || (it.status === 'good' ? '<p class="muted">Niets te doen.</p>' : '')}${details(it.details)}</div>
+</details>`;
+
+const prev = () => list.filter(r => rep && r.host === rep.meta.host && r.id !== rep.id && r.date < rep.meta.scanned_at)[0];
+const delta = (now, before) => {
+  if (now == null || before == null || now === before) return '';
+  const d = now - before;
+  return `<span class="delta ${d > 0 ? 'good' : 'bad'}" style="color:var(--c)">${d > 0 ? '+' : ''}${d}</span>`;
+};
+
+function lhCard(strategy) {
+  const p = rep.psi?.[strategy];
+  const name = strategy === 'mobile' ? 'Mobiel' : 'Desktop';
+  if (running.has(strategy)) return `<div class="lhcard"><h3>${name}</h3><p class="muted"><span class="spin" style="display:inline-block;vertical-align:middle"></span> Lighthouse draait via Google PageSpeed (30 tot 60 seconden)…</p></div>`;
+  if (!p) return `<div class="lhcard"><h3>${name}</h3><p class="muted">Nog niet uitgevoerd.</p><button class="ghost" data-retry="${strategy}">Lighthouse uitvoeren</button></div>`;
+  if (!p.ok) return `<div class="lhcard"><h3>${name}</h3><div class="err"><b>Lighthouse mislukt:</b> ${esc(p.error)}${p.hint ? '<p>' + esc(p.hint) + ' <a href="#sleutel">Instructie</a></p>' : ''}<p><button class="ghost" data-retry="${strategy}">Opnieuw proberen</button></p></div></div>`;
+  const sc = Object.entries(LHN).map(([k, l]) => `<div class="${cls(p.scores[k])}"><b>${p.scores[k] ?? '–'}</b><span>${l}</span></div>`).join('');
+  const lab = Object.entries(p.lab || {}).filter(([, v]) => v).map(([k, v]) => `<div class="${v.score == null ? 'info' : clsAudit(v.score)}"><span class="muted">${k}</span><b>${esc(v.value)}</b></div>`).join('');
+  const fc = {FAST: 'good', AVERAGE: 'warn', SLOW: 'bad'};
+  const field = p.field ? Object.entries(p.field).filter(([k]) => k !== '_overall').map(([k, v]) => `<div class="${fc[v.category] || 'info'}"><span class="muted">${k}</span><b>${esc(v.value)}</b></div>`).join('') : '';
+  const issues = (p.issues || []).slice(0, 25).map(i => `<details class="item ${clsAudit(i.score)}">
+    <summary><span class="dot"></span><span class="t">${esc(i.title)} <span class="tag">${LHN[i.cat] || i.cat}</span></span><span class="v">${esc(i.display || '')}</span></summary>
+    <div class="body"><p>${md(i.description)}</p>${details(i.items)}</div></details>`).join('');
+  return `<div class="lhcard"><h3>${name} <a class="tag" href="${esc(p.report_url)}" target="_blank" rel="noopener">volledig rapport bij Google</a></h3>
+    <div class="lhs">${sc}</div>
+    <h3>Labmeting</h3><div class="metrics">${lab}</div>
+    ${field ? `<h3>Echte bezoekers (Chrome-gebruikersdata, 28 dagen)</h3><div class="metrics">${field}</div>` : '<p class="muted">Geen gegevens van echte bezoekers: de site heeft te weinig Chrome-verkeer voor Google’s CrUX-rapport.</p>'}
+    <h3>Verbeterpunten (${(p.issues || []).length})</h3>${issues || '<p class="muted">Geen verbeterpunten.</p>'}</div>`;
+}
+
+function priorities() {
+  const w = {bad: 2, warn: 1};
+  const top = rep.items.filter(i => i.status === 'bad' || (i.status === 'warn' && i.weight >= 1))
+    .sort((a, b) => (w[b.status] * b.weight) - (w[a.status] * a.weight)).slice(0, 10);
+  const lhm = rep.psi?.mobile;
+  const extra = lhm?.ok && lhm.scores.performance < 50 ? `<li><b>Mobiele snelheid is laag (${lhm.scores.performance}/100).</b> <span class="tag">Lighthouse</span><br><span class="muted">Begin met de bovenste verbeterpunten in het Lighthouse-blok hieronder.</span></li>` : '';
+  if (!top.length && !extra) return '<p class="muted">Geen urgente punten gevonden.</p>';
+  return '<div class="prio"><ol>' + extra + top.map(i => `<li class="${i.status}"><span class="dot"></span> <b>${esc(i.title)}</b> <span class="tag">${CAT[i.cat]}</span><br><span class="muted">${esc(i.value)}</span>${i.advice?.[0] ? '<br>' + md(i.advice.filter(Boolean)[0].split('\n')[0]) : ''}</li>`).join('') + '</ol></div>';
+}
+
+function section(cat) {
+  const groups = {};
+  rep.items.filter(i => i.cat === cat).forEach(i => (groups[i.group] ??= []).push(i));
+  const order = {bad: 0, warn: 1, good: 2, info: 3};
+  return Object.entries(groups).map(([g, items]) => `<h3>${esc(g)}</h3>` + items.sort((a, b) => order[a.status] - order[b.status]).map(itemHtml).join('')).join('');
+}
+
+function render() {
+  const m = rep.meta, s = rep.scores, p = prev();
+  const lm = rep.psi?.mobile?.ok ? rep.psi.mobile.scores.performance : null;
+  const ld = rep.psi?.desktop?.ok ? rep.psi.desktop.scores.performance : null;
+  const tile = (label, n, sub, href, before) => `<a class="score ${cls(n)}" href="${href}"><div class="n">${n ?? '…'}${delta(n, before)}</div><div class="l">${label}</div><div class="s">${sub}</div><div class="bar"><i style="width:${n ?? 0}%"></i></div></a>`;
+  const counts = c => { const r = {bad: 0, warn: 0}; rep.items.filter(i => i.cat === c).forEach(i => r[i.status] = (r[i.status] || 0) + 1); return `${r.bad} actie nodig, ${r.warn} kan beter`; };
+  const d = new Date(m.scanned_at);
+  $('#report').innerHTML = `
+    <div class="rhead"><div><h2>${esc(m.host)}</h2>
+      <div class="facts"><span>${d.toLocaleString('nl-NL', {dateStyle: 'long', timeStyle: 'short'})}</span><span>Status ${esc(m.status)}</span>${m.cms ? `<span>${esc(m.cms)}</span>` : ''}<span>Reactietijd ${Math.round(m.ttfb * 1000)} ms</span>${m.words != null ? `<span>${m.words} woorden</span>` : ''}${p ? `<span>Vergeleken met ${new Date(p.date).toLocaleDateString('nl-NL')}</span>` : ''}</div></div>
+      <div class="actions"><button class="ghost" id="copy">Kopieer als tekst</button><button class="ghost" id="print">Print / PDF</button><button class="ghost" id="rescan">Opnieuw controleren</button></div></div>
+    ${m.error ? `<div class="err">${esc(m.error)}</div>` : ''}
+    <div class="scores">
+      ${tile('SEO on-page', s.seo, counts('seo'), '#seo', p?.scores?.seo)}
+      ${tile('Lighthouse mobiel', lm, 'Prestaties (PageSpeed)', '#lighthouse', p?.lh?.mobile)}
+      ${tile('Lighthouse desktop', ld, 'Prestaties (PageSpeed)', '#lighthouse', p?.lh?.desktop)}
+      ${tile('GEO', s.geo, counts('geo'), '#geo', p?.scores?.geo)}
+      ${tile('Beveiliging', s.sec, counts('sec'), '#sec', p?.scores?.sec)}
+    </div>
+    <nav class="nav"><a href="#prio">Prioriteiten</a><a href="#seo">SEO</a><a href="#lighthouse">Lighthouse</a><a href="#geo">GEO</a><a href="#sec">Beveiliging</a></nav>
+    <h2 id="prio">Eerst aanpakken</h2>${priorities()}
+    <h2 id="seo">SEO on-page</h2><p class="muted">Controles in de stijl van een Seobility-audit, op de homepage en een steekproef van interne links.</p>${section('seo')}
+    <h2 id="lighthouse">Lighthouse (Google PageSpeed)</h2><div class="lh">${lhCard('mobile')}${lhCard('desktop')}</div>
+    <h2 id="geo">GEO: zichtbaarheid in AI-antwoorden</h2><p class="muted">Kunnen ChatGPT, Claude, Perplexity, Copilot en Google AI je site lezen, begrijpen en citeren?</p>${section('geo')}
+    <h2 id="sec">Beveiliging</h2><p class="muted">Passieve controle van buitenaf: geen aanvallen, alleen wat iedere bezoeker kan zien.</p>${section('sec')}`;
+  $('#report').hidden = false;
+  $('#copy').onclick = copyText;
+  $('#print').onclick = () => { document.querySelectorAll('#report details').forEach(x => x.open = true); window.print(); };
+  $('#rescan').onclick = () => scan(m.input);
+  document.querySelectorAll('[data-retry]').forEach(b => b.onclick = () => runPsi(b.dataset.retry));
+}
+
+function copyText() {
+  const L = [`# Websitecheck ${rep.meta.host} (${new Date(rep.meta.scanned_at).toLocaleDateString('nl-NL')})`, '',
+    `Scores: SEO ${rep.scores.seo}, GEO ${rep.scores.geo}, Beveiliging ${rep.scores.sec}` +
+    (rep.psi?.mobile?.ok ? `, Lighthouse mobiel ${rep.psi.mobile.scores.performance}` : '') + (rep.psi?.desktop?.ok ? `, desktop ${rep.psi.desktop.scores.performance}` : ''), ''];
+  for (const c of ['seo', 'geo', 'sec']) {
+    L.push(`## ${CAT[c]}`, '');
+    rep.items.filter(i => i.cat === c && i.status !== 'good').forEach(i => {
+      L.push(`- [${ST[i.status]}] ${i.title}: ${i.value}`);
+      (i.advice || []).filter(Boolean).forEach((a, n) => L.push(`  ${n + 1}. ${a.replace(/\n/g, '\n     ')}`));
+    });
+    L.push('');
+  }
+  const mob = rep.psi?.mobile;
+  if (mob?.ok) { L.push('## Lighthouse mobiel: verbeterpunten', ''); mob.issues.slice(0, 12).forEach(i => L.push(`- ${i.title}${i.display ? ' (' + i.display + ')' : ''}`)); }
+  navigator.clipboard.writeText(L.join('\n')).then(() => { $('#copy').textContent = 'Gekopieerd'; setTimeout(() => $('#copy').textContent = 'Kopieer als tekst', 2000); }, () => alert('Kopiëren mislukt'));
+}
+
+function steps(list) {
+  $('#steps').innerHTML = list.map(([t, st]) => `<li>${st === 'busy' ? '<span class="spin"></span>' : `<span class="dot ${st}"></span>`}${esc(t)}</li>`).join('');
+}
+
+async function runPsi(strategy) {
+  running.add(strategy); render();
+  try { rep.psi[strategy] = await api({action: 'psi', id: rep.id, strategy}); }
+  catch (e) { rep.psi[strategy] = {ok: false, error: e.message}; }
+  running.delete(strategy);
+  await loadList(); render();
+}
+
+async function scan(url) {
+  $('#go').disabled = true;
+  $('#report').hidden = true;
+  $('#progress').hidden = false;
+  $('#ptitle').textContent = 'Bezig met ' + url;
+  steps([['Pagina ophalen, SEO-, GEO- en beveiligingscontroles (15 tot 40 seconden)', 'busy']]);
+  try {
+    rep = await api({action: 'scan', url});
+    history.replaceState(null, '', '?id=' + encodeURIComponent(rep.id));
+    $('#progress').hidden = true;
+    await loadList();
+    render();
+    await Promise.all(['mobile', 'desktop'].map(runPsi));
+  } catch (e) {
+    steps([['Mislukt: ' + e.message, 'bad']]);
+  } finally {
+    $('#go').disabled = false;
+  }
+}
+
+async function loadList() {
+  try {
+    const j = await api({action: 'list'});
+    list = j.reports;
+    $('#hist').innerHTML = list.length ? `<div class="hrow hhead"><span>Website</span><span class="c">SEO</span><span class="c x">LH mob.</span><span class="c x">LH desk.</span><span class="c">GEO</span><span class="c">Sec.</span></div>` +
+      list.map(r => `<a class="hrow" href="?id=${encodeURIComponent(r.id)}"><span><b>${esc(r.host)}</b><br><span class="muted">${new Date(r.date).toLocaleString('nl-NL', {dateStyle: 'medium', timeStyle: 'short'})}</span></span>
+      ${[['seo', r.scores.seo], ['x', r.lh.mobile], ['x', r.lh.desktop], ['geo', r.scores.geo], ['sec', r.scores.sec]].map(([k, n]) => `<span class="c ${cls(n)} ${k === 'x' ? 'x' : ''}">${n ?? '–'}</span>`).join('')}</a>`).join('')
+      : '<p class="muted">Nog geen rapporten.</p>';
+  } catch (e) { /* lijst is niet kritisch */ }
+}
+
+$('#f').addEventListener('submit', e => { e.preventDefault(); const u = $('#u').value.trim(); if (u) scan(u); });
+
+(async () => {
+  await loadList();
+  const q = new URLSearchParams(location.search);
+  if (q.get('id')) {
+    try { rep = await api({action: 'report', id: q.get('id')}); rep.psi ??= {}; render(); }
+    catch (e) { $('#report').innerHTML = `<div class="err">${esc(e.message)}</div>`; $('#report').hidden = false; }
+  } else if (q.get('url')) {
+    $('#u').value = q.get('url'); scan(q.get('url'));
+  }
+})();
+}

@@ -1,0 +1,49 @@
+name: Deploy naar sitetester.dragonet.nl
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency: deploy
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: PHP-syntax controleren
+        run: for f in $(find src public -name '*.php'); do php -l "$f"; done
+
+      - name: config.php aanmaken uit secrets
+        env:
+          PAGESPEED_KEY: ${{ secrets.PAGESPEED_KEY }}
+          SITETESTER_PASSWORD: ${{ secrets.SITETESTER_PASSWORD }}
+        run: |
+          if [ -z "$SITETESTER_PASSWORD" ]; then echo "::error::Secret SITETESTER_PASSWORD ontbreekt; zonder wachtwoord staat de tool open voor iedereen."; exit 1; fi
+          php -r 'file_put_contents("config.php", "<?php\nreturn " . var_export(["pagespeed_key" => getenv("PAGESPEED_KEY") ?: "", "password" => getenv("SITETESTER_PASSWORD")], true) . ";\n");'
+
+      - name: SSH-sleutel instellen
+        env:
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "$DEPLOY_PORT" "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+
+      - name: Bestanden uploaden (rsync)
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          rsync -az --delete \
+            --exclude '.git/' --exclude '.github/' --exclude '.idea/' --exclude '.DS_Store' \
+            --exclude 'storage/reports/' \
+            -e "ssh -i ~/.ssh/id_deploy -p $DEPLOY_PORT" \
+            ./ "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
+          ssh -i ~/.ssh/id_deploy -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_PATH/storage/reports' && chmod 600 '$DEPLOY_PATH/config.php'"
