@@ -5,6 +5,7 @@ const ST_ROOT = __DIR__ . '/..';
 const ST_REPORTS = ST_ROOT . '/storage/reports'; // alleen nog voor de eenmalige import van oude JSON-rapporten
 
 require __DIR__ . '/Http.php';
+require __DIR__ . '/Vuln.php';
 require __DIR__ . '/Checker.php';
 require __DIR__ . '/PageSpeed.php';
 require __DIR__ . '/Store.php';

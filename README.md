@@ -28,5 +28,6 @@ Per environment (Settings > Environments > Production / Test) in te stellen. Gev
 | `SITETESTER_PASSWORD` | wachtwoord voor de tool (verplicht online) |
 | `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | MariaDB/MySQL-database (tabellen worden automatisch aangemaakt); optioneel `DB_PORT` |
 | `PAGESPEED_KEY` | gratis Google PageSpeed API-sleutel (optioneel, maar aanbevolen) |
+| `WORDFENCE_KEY` | gratis Wordfence Intelligence-sleutel: WordPress, plugins en thema's worden dan vergeleken met bekende lekken (optioneel) |
 
 De deploy maakt `config.php` aan uit deze secrets. Rapporten in `storage/reports/` blijven bij een deploy staan.

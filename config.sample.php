@@ -4,6 +4,9 @@
 // Sleutel aanmaken: https://developers.google.com/speed/docs/insights/v5/get-started > "Get a Key".
 return [
     'pagespeed_key' => '',
+    // Gratis Wordfence Intelligence-sleutel (wordfence.com > account > Integrations).
+    // Hiermee worden WordPress, plugins en thema's vergeleken met bekende lekken (CVE's).
+    'wordfence_key' => '',
     // Wachtwoord voor de tool. Leeg = geen login (prima lokaal, NIET online).
     'password' => '',
     // Database. Leeg laten = lokaal SQLite-bestand in storage/ (geen installatie nodig).

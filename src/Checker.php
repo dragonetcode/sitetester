@@ -1494,12 +1494,8 @@ final class Checker
             ], 0);
         }
 
-        // Verouderde jQuery
-        if (preg_match('#jquery(?:\.min)?\.js\?ver=(\d+\.\d+\.\d+)|jquery[-.](\d+\.\d+\.\d+)(?:\.min)?\.js#i', $this->html, $jm)) {
-            $v = $jm[1] ?: $jm[2];
-            $old = version_compare($v, '3.5.0', '<');
-            $this->add('sec', 'Software', 'jquery', 'jQuery-versie', $old ? 'warn' : 'good', "jQuery {$v}", $old ? ['jQuery-versies onder 3.5 hebben bekende XSS-kwetsbaarheden. Werk bij naar de nieuwste 3.x of verwijder jQuery als het niet nodig is.'] : [], 1);
-        }
+        $this->softwareChecks();
+
         $ext = 0;
         $noSri = 0;
         foreach ($this->xp ? $this->q('//script[@src]') : [] as $s) {
@@ -1512,7 +1508,489 @@ final class Checker
             }
         }
         if ($ext) {
-            $this->add('sec', 'Software', 'thirdparty', 'Scripts van derden', 'info', "{$ext} externe script(s), {$noSri} zonder integrity-hash (SRI)", ['Elk extern script heeft volledige toegang tot je pagina. Houd de lijst kort en gebruik bij vaste CDN-bestanden een integrity-attribuut.'], 0);
+            $this->add('sec', 'Software en kwetsbaarheden', 'thirdparty', 'Scripts van derden', 'info', "{$ext} externe script(s), {$noSri} zonder integrity-hash (SRI)", ['Elk extern script heeft volledige toegang tot je pagina. Houd de lijst kort en gebruik bij vaste CDN-bestanden een integrity-attribuut.'], 0);
         }
+    }
+
+    // ------------------------------------------------------------------ Software, kwetsbaarheden, server, DNS
+
+    /** Bekende JS-bibliotheken: npm-naam => [label, banner-regex] */
+    private const LIBS = [
+        'jquery' => ['jQuery', '/jQuery (?:JavaScript Library )?v(\d+\.\d+\.\d+)/'],
+        'jquery-migrate' => ['jQuery Migrate', '/jQuery Migrate\s*-?\s*v(\d+\.\d+\.\d+)/'],
+        'jquery-ui' => ['jQuery UI', '/jQuery UI\s*-?\s*v(\d+\.\d+\.\d+)/'],
+        'bootstrap' => ['Bootstrap', '/Bootstrap v(\d+\.\d+\.\d+)/'],
+        'lodash' => ['Lodash', '/(?:Lodash|lodash)\s+(?:v)?(\d+\.\d+\.\d+)|var VERSION\s*=\s*\'(\d+\.\d+\.\d+)\'.{0,80}lodash/s'],
+        'underscore' => ['Underscore.js', '/Underscore\.js (\d+\.\d+\.\d+)/'],
+        'modernizr' => ['Modernizr', '/[Mm]odernizr (?:v)?(\d+\.\d+\.\d+)/'],
+        'moment' => ['Moment.js', '/moment\.js[\s\S]{0,40}version\s*:\s*(\d+\.\d+\.\d+)/'],
+        'vue' => ['Vue.js', '/Vue\.js v(\d+\.\d+\.\d+)/'],
+        'angular' => ['AngularJS', '/AngularJS v(\d+\.\d+\.\d+)/'],
+        'handlebars' => ['Handlebars', '/handlebars v(\d+\.\d+\.\d+)/i'],
+        'dompurify' => ['DOMPurify', '/DOMPurify (\d+\.\d+\.\d+)/'],
+        'select2' => ['Select2', '/Select2 (\d+\.\d+\.\d+)/'],
+        'swiper' => ['Swiper', '/Swiper (\d+\.\d+\.\d+)/'],
+        '@fancyapps/fancybox' => ['fancyBox', '/fancyBox v(\d+\.\d+\.\d+)/i'],
+        'owl.carousel' => ['OWL Carousel', '/Owl Carousel v(\d+\.\d+\.\d+)/i'],
+    ];
+
+    /** Wie levert een bestand mee: WordPress zelf, een plugin of het thema. */
+    private function owner(string $url): string
+    {
+        if (preg_match('#/wp-content/plugins/([^/]+)/#', $url, $m)) {
+            return "plugin \"{$m[1]}\"";
+        }
+        if (preg_match('#/wp-content/themes/([^/]+)/#', $url, $m)) {
+            return "thema \"{$m[1]}\"";
+        }
+        if (str_contains($url, '/wp-includes/')) {
+            return 'WordPress zelf';
+        }
+        $h = parse_url($url, PHP_URL_HOST);
+        return $h && $h !== $this->host ? "externe bron {$h}" : 'de site zelf';
+    }
+
+    private function vulnLine(array $v): string
+    {
+        $id = $v['cve'] ?? ($v['id'] ?? '');
+        $score = isset($v['cvss']) && $v['cvss'] !== null ? " (CVSS {$v['cvss']})" : (!empty($v['severity']) ? " ({$v['severity']})" : '');
+        $fix = !empty($v['fixed']) ? " · opgelost in {$v['fixed']}" : ' · nog geen oplossing bekend';
+        $t = trim((string)($v['title'] ?? $v['summary'] ?? ''));
+        return trim("{$id}{$score}: " . mb_substr($t, 0, 160)) . $fix;
+    }
+
+    private function softwareChecks(): void
+    {
+        $G = 'Software en kwetsbaarheden';
+        $wfOn = Vuln::wordfence();
+
+        // ---------- WordPress, plugins, thema
+        if ($this->isWp) {
+            // core-versie
+            $core = null;
+            if (preg_match('/WordPress\s+(\d+\.\d+(?:\.\d+)?)/i', (string)($this->meta['generator'] ?? ''), $m)) {
+                $core = $m[1];
+            }
+            $feed = null;
+            if (!$core) {
+                $feed = Http::request($this->origin . '/feed/', 'GET', 10, 30_000);
+                if (preg_match('#wordpress\.org/\?v=(\d+\.\d+(?:\.\d+)?)#', $feed['body'], $m)) {
+                    $core = $m[1];
+                }
+            }
+            if (!$core && preg_match('#/wp-includes/[^"\']+\?ver=(\d+\.\d+(?:\.\d+)?)#', $this->html, $m)) {
+                $core = $m[1];
+            }
+            $latest = Vuln::wpCoreLatest();
+            if ($core) {
+                $vul = $wfOn ? (Vuln::wpVulns('core', 'wordpress', $core) ?? []) : [];
+                $old = $latest && Vuln::lt($core, $latest);
+                $st = $vul ? 'bad' : ($old ? 'warn' : 'good');
+                $this->add('sec', $G, 'wp_core', 'WordPress-versie', $st, "WordPress {$core}" . ($latest ? ", nieuwste is {$latest}" : '') . ($vul ? ', ' . count($vul) . ' bekende kwetsbaarhe(i)d(en)' : ''), $st === 'good' ? [] : [
+                    'Waar: WordPress-dashboard > Dashboard > Updates > "Nu bijwerken". Maak eerst een back-up (bij je host of met UpdraftPlus).',
+                    'Zet automatische updates aan: Dashboard > Updates > "Automatische updates inschakelen voor alle nieuwe versies van WordPress".',
+                    'Lukt bijwerken niet, of loopt de site vast? Dan blokkeert meestal een verouderde plugin of PHP-versie de update. Controleer de punten hieronder.',
+                ], $vul ? 4 : 2, $vul ? array_map([$this, 'vulnLine'], array_slice($vul, 0, 15)) : null);
+            } else {
+                $this->add('sec', $G, 'wp_core', 'WordPress-versie', 'info', 'Versie niet zichtbaar van buitenaf (goed: dat maakt gerichte aanvallen lastiger)', ['Controleer zelf in het dashboard onder Dashboard > Updates of WordPress actueel is' . ($latest ? " (nieuwste: {$latest})" : '') . '.'], 0);
+            }
+
+            // plugins en thema's uit de HTML
+            preg_match_all('#/wp-content/plugins/([a-z0-9_.-]+)/[^"\'\s)]*#i', $this->html, $pm);
+            $plugins = [];
+            foreach ($pm[0] as $i => $path) {
+                $slug = strtolower($pm[1][$i]);
+                $plugins[$slug] ??= null;
+                if (!$plugins[$slug] && preg_match('#\?ver=(\d+(?:\.\d+){1,3})#', $path, $vm) && $vm[1] !== $core) {
+                    $plugins[$slug] = $vm[1];
+                }
+            }
+            preg_match_all('#/wp-content/themes/([a-z0-9_.-]+)/#i', $this->html, $tm);
+            $themes = array_values(array_unique(array_map('strtolower', $tm[1])));
+            $plugins = array_slice($plugins, 0, 40, true);
+
+            // versies uit readme.txt (plugins) en style.css (thema's)
+            $urls = [];
+            foreach (array_keys($plugins) as $s) {
+                $urls[$s] = $this->origin . "/wp-content/plugins/{$s}/readme.txt";
+            }
+            foreach ($themes as $t) {
+                $urls['theme:' . $t] = $this->origin . "/wp-content/themes/{$t}/style.css";
+            }
+            $res = $urls ? Http::multi(array_values($urls), 'GET', 10, 12_000) : [];
+            $themeVer = [];
+            $themeName = [];
+            foreach ($urls as $k => $u) {
+                $r = $res[$u] ?? null;
+                if (!$r || $r['status'] !== 200) {
+                    continue;
+                }
+                if (str_starts_with($k, 'theme:')) {
+                    if (preg_match('/^\s*\*?\s*Version:\s*([0-9][0-9a-z.\-]*)/mi', $r['body'], $m)) {
+                        $themeVer[substr($k, 6)] = $m[1];
+                    }
+                    if (preg_match('/^\s*\*?\s*Theme Name:\s*(.+)$/mi', $r['body'], $m)) {
+                        $themeName[substr($k, 6)] = trim($m[1]);
+                    }
+                } elseif (preg_match('/^\s*Stable tag:\s*([0-9][0-9a-z.\-]*)/mi', $r['body'], $m)) {
+                    $plugins[$k] = $m[1];
+                }
+            }
+
+            $info = Vuln::wpPlugins(array_keys($plugins));
+            $tinfo = $themes ? Vuln::wpPlugins($themes, 'theme') : [];
+            $rows = [];
+            $vulnerable = [];
+            $outdated = [];
+            $closed = [];
+            $unknown = [];
+            $check = function (string $type, string $slug, ?string $ver, array $i) use (&$rows, &$vulnerable, &$outdated, &$closed, &$unknown, $wfOn) {
+                $name = $i['name'] ?? ($type === 'theme' ? 'thema ' : '') . $slug;
+                $line = "{$name}" . ($ver ? " {$ver}" : ' (versie onbekend)');
+                if (!empty($i['latest'])) {
+                    $line .= " · nieuwste {$i['latest']}";
+                }
+                if (!empty($i['closed'])) {
+                    $closed[] = "{$name} ({$slug}): verwijderd uit wordpress.org" . (!empty($i['closed_reason']) ? ', reden: ' . $i['closed_reason'] : '');
+                }
+                if ($ver && !empty($i['latest']) && Vuln::lt($ver, $i['latest'])) {
+                    $outdated[] = "{$name}: {$ver} → {$i['latest']}";
+                }
+                if (!$ver) {
+                    $unknown[] = $name;
+                }
+                $vul = ($ver && $wfOn) ? (Vuln::wpVulns($type, $slug, $ver) ?? []) : [];
+                if ($vul) {
+                    $vulnerable[] = ['name' => $name, 'slug' => $slug, 'type' => $type, 'ver' => $ver, 'vulns' => $vul, 'latest' => $i['latest'] ?? null];
+                    $line .= ' · ' . count($vul) . ' kwetsbaarhe(i)d(en)';
+                }
+                $rows[] = $line;
+            };
+            foreach ($plugins as $s => $v) {
+                $check('plugin', $s, $v, $info[$s] ?? []);
+            }
+            foreach ($themes as $t) {
+                $check('theme', $t, $themeVer[$t] ?? null, ($tinfo[$t] ?? []) + ['name' => $themeName[$t] ?? null]);
+            }
+
+            if ($plugins || $themes) {
+                $this->add('sec', $G, 'wp_inventory', 'Gevonden plugins en thema\'s', 'info', count($plugins) . ' plugin(s) en ' . count($themes) . ' thema(\'s) zichtbaar in de broncode', [
+                    'Dit zijn alleen de onderdelen die van buitenaf zichtbaar zijn. Bekijk de volledige lijst in het dashboard onder Plugins en Weergave > Thema\'s, en verwijder wat je niet gebruikt: ook uitgeschakelde plugins kunnen een risico zijn.',
+                ], 0, $rows);
+            }
+
+            // kwetsbaarheden per plugin/thema: één item per onderdeel, zodat het in "Eerst aanpakken" komt
+            foreach ($vulnerable as $p) {
+                $top = $p['vulns'][0];
+                $max = max(array_map(fn($v) => (float)($v['cvss'] ?? 0), $p['vulns']));
+                $fixes = array_filter(array_column($p['vulns'], 'fixed'));
+                $fixTo = $fixes ? max(array_map([Vuln::class, 'norm'], $fixes)) : null;
+                $where = $p['type'] === 'theme'
+                    ? 'Waar: dashboard > Weergave > Thema\'s > klik op het thema > "Nu bijwerken". Gebruik je een child-theme, werk dan het hoofdthema bij.'
+                    : "Waar: dashboard > Plugins > zoek \"{$p['name']}\" > \"Nu bijwerken\". Zie je geen updateknop, dan is het een premium-plugin: vul de licentiesleutel in bij de instellingen van die plugin, of download de nieuwste versie uit je account bij de maker en upload die via Plugins > Nieuwe plugin > Plugin uploaden.";
+                $this->add('sec', $G, 'vuln_' . $p['type'] . '_' . $p['slug'], ucfirst($p['type'] === 'theme' ? 'thema' : 'plugin') . ": {$p['name']} {$p['ver']}", $max >= 7 ? 'bad' : 'warn', count($p['vulns']) . ' bekende kwetsbaarhe(i)d(en), hoogste CVSS ' . ($max ?: 'onbekend') . '. Bijvoorbeeld: ' . mb_substr((string)$top['title'], 0, 140), array_values(array_filter([
+                    $fixTo ? "Werk bij naar minimaal versie {$fixTo}" . ($p['latest'] ? " (nieuwste: {$p['latest']})" : '') . '.' : 'Voor ten minste één lek is nog geen update. Schakel de ' . ($p['type'] === 'theme' ? 'thema' : 'plugin') . ' uit als je hem kunt missen, of zet een firewall-plugin aan (Wordfence) tot er een update is.',
+                    $where,
+                    'Controleer na de update of formulieren, menu\'s en de winkel nog werken, en draai daarna deze scan opnieuw.',
+                    'Bron en details per lek: https://www.wordfence.com/threat-intel/vulnerabilities/wordpress-' . ($p['type'] === 'theme' ? 'themes' : 'plugins') . '/' . $p['slug'],
+                ])), $max >= 7 ? 4 : 2.5, array_map([$this, 'vulnLine'], array_slice($p['vulns'], 0, 15)));
+            }
+            if ($plugins || $themes) {
+                if ($outdated) {
+                    $this->add('sec', $G, 'wp_outdated', 'Plugins en thema\'s up-to-date', 'warn', count($outdated) . ' onderdeel/onderdelen niet op de nieuwste versie', [
+                        'Waar: dashboard > Plugins > link "Update beschikbaar" bovenaan de lijst > selecteer alles > Bijwerken. Thema\'s: Weergave > Thema\'s.',
+                        'Zet automatische updates aan: Plugins > kolom "Automatische updates" > "Automatische updates inschakelen" per plugin. Laat alleen grote plugins (bijv. WooCommerce, page builder) handmatig, zodat je die eerst kunt testen.',
+                        'Let op: de versie van een plugin lezen we uit zijn readme.txt. Wijkt die af van wat het dashboard zegt, dan geldt het dashboard.',
+                    ], 2, $outdated);
+                } elseif (!$vulnerable) {
+                    $this->add('sec', $G, 'wp_outdated', 'Plugins en thema\'s up-to-date', 'good', 'Alle zichtbare onderdelen met een bekende versie zijn actueel', [], 2);
+                }
+                if ($closed) {
+                    $this->add('sec', $G, 'wp_closed', 'Verwijderde plugins', 'bad', count($closed) . ' plugin(s) of thema(\'s) zijn uit de WordPress-bibliotheek gehaald', [
+                        'WordPress haalt plugins weg bij een openstaand beveiligingslek of als de maker stopt. Er komen dan geen updates meer.',
+                        'Zoek een vervangende plugin, zet die op, en verwijder daarna de oude via dashboard > Plugins > Deactiveren > Verwijderen.',
+                    ], 3, $closed);
+                }
+                if (!$wfOn) {
+                    $this->add('sec', $G, 'wp_vulndb', 'Kwetsbaarhedendatabase', 'info', 'Plugins en thema\'s zijn alleen op leeftijd gecontroleerd, niet op bekende lekken', [
+                        'Zet een gratis Wordfence Intelligence-sleutel in de instellingen, dan vergelijkt de tool elke plugin, elk thema en WordPress zelf met de database van bekende lekken (CVE\'s).',
+                        'Zo regel je de sleutel: maak een gratis account op https://www.wordfence.com, ga naar Account > Integrations (Wordfence Intelligence) en maak een API-sleutel aan. Zet die online als GitHub-secret WORDFENCE_KEY en lokaal in config.php bij \'wordfence_key\'.',
+                    ], 0);
+                }
+            }
+        }
+
+        // ---------- JavaScript-bibliotheken
+        $scripts = [];
+        foreach ($this->xp ? $this->q('//script[@src]') : [] as $s) {
+            $u = Http::absolute($s->getAttribute('src'), $this->finalUrl);
+            if (str_starts_with($u, 'http')) {
+                $scripts[] = $u;
+            }
+        }
+        $scripts = array_values(array_unique($scripts));
+        $found = []; // "npm@versie" => [npm, versie, url]
+        $put = function (string $lib, string $v, string $u) use (&$found) {
+            $found["{$lib}@{$v}"] ??= [$lib, $v, $u];
+        };
+        foreach ($scripts as $u) {
+            $path = strtolower((string)parse_url($u, PHP_URL_PATH));
+            $q = (string)parse_url($u, PHP_URL_QUERY);
+            // versie in pad (cdnjs, jsdelivr, unpkg): /jquery/3.6.0/ of bootstrap@5.3.0
+            foreach (array_keys(self::LIBS) as $lib) {
+                $l = preg_quote($lib, '#');
+                if (preg_match("#/{$l}[@/-](\d+\.\d+\.\d+)[/.]#", $path, $m)) {
+                    $put($lib, $m[1], $u);
+                }
+            }
+            // WordPress-core jQuery: ?ver= is betrouwbaar voor wp-includes
+            if (preg_match('#/wp-includes/js/jquery/jquery(?:\.min)?\.js$#', $path) && preg_match('/ver=(\d+\.\d+\.\d+)/', $q, $m)) {
+                $put('jquery', $m[1], $u);
+            }
+            if (preg_match('#/wp-includes/js/jquery/jquery-migrate(?:\.min)?\.js$#', $path) && preg_match('/ver=(\d+\.\d+\.\d+)/', $q, $m)) {
+                $put('jquery-migrate', $m[1], $u);
+            }
+        }
+        // banners lezen uit de eerste paar KB van de scripts (max 25)
+        $sample = array_slice(array_values(array_filter($scripts, fn($u) => !preg_match('#googletagmanager|google-analytics|gstatic|recaptcha|facebook|hotjar|clarity|linkedin|bing\.com#i', $u))), 0, 25);
+        $bodies = $sample ? Http::multi($sample, 'GET', 10, 6_000) : [];
+        foreach ($bodies as $u => $r) {
+            if ($r['status'] !== 200) {
+                continue;
+            }
+            $head = substr($r['body'], 0, 6000);
+            foreach (self::LIBS as $lib => [$label, $re]) {
+                if (preg_match($re, $head, $m)) {
+                    $v = $m[1] ?: ($m[2] ?? '');
+                    // jQuery UI-banners noemen ook jQuery; sla dubbele treffers in hetzelfde bestand over
+                    if ($v !== '' && !($lib === 'jquery' && preg_match('/jQuery UI/', $head))) {
+                        $put($lib, $v, $u);
+                    }
+                }
+            }
+        }
+        if ($found) {
+            $osv = Vuln::osv(array_map(fn($f) => [$f[0], $f[1]], array_values($found)));
+            if ($osv === null) {
+                $this->add('sec', $G, 'libs_ok', 'JavaScript-bibliotheken', 'info', 'Gevonden: ' . implode(', ', array_map(fn($f) => self::LIBS[$f[0]][0] . ' ' . $f[1], $found)) . '. De kwetsbaarhedendatabase (OSV.dev) was even niet bereikbaar; draai de scan later opnieuw.', [], 0);
+                $found = [];
+            }
+            $okLibs = [];
+            foreach ($found as $key => [$lib, $ver, $src]) {
+                $label = self::LIBS[$lib][0];
+                $vul = $osv[$lib . '@' . Vuln::norm($ver)] ?? [];
+                if (!$vul) {
+                    $okLibs[] = "{$label} {$ver}";
+                    continue;
+                }
+                $sev = array_column($vul, 'severity');
+                $high = (bool)array_intersect($sev, ['HIGH', 'CRITICAL']);
+                $fixes = array_filter(array_column($vul, 'fixed'));
+                $fixTo = $fixes ? array_reduce($fixes, fn($c, $f) => $c === null || Vuln::lt($c, $f) ? $f : $c) : null;
+                $owner = $this->owner($src);
+                $how = match (true) {
+                    str_starts_with($owner, 'plugin') => "Dit bestand wordt meegeleverd door {$owner}. Werk die plugin bij (dashboard > Plugins). Blijft de oude versie staan, dan wordt de plugin niet meer goed onderhouden: zoek een alternatief of meld het bij de maker.",
+                    str_starts_with($owner, 'thema') => "Dit bestand wordt meegeleverd door het {$owner}. Werk het thema bij (Weergave > Thema's). Een thema dat nog {$label} {$ver} gebruikt, wordt waarschijnlijk niet meer onderhouden: vraag de bouwer van de site om het bestand te vervangen door de nieuwste versie, of plan een nieuw thema.",
+                    $owner === 'WordPress zelf' => 'Dit bestand komt van WordPress zelf: werk WordPress bij (Dashboard > Updates).',
+                    str_starts_with($owner, 'externe') => "Dit bestand wordt geladen van {$owner}. Pas in het template de URL aan naar de nieuwste versie" . ($fixTo ? " (minimaal {$fixTo})" : '') . '.',
+                    default => "Vervang het bestand door de nieuwste versie" . ($fixTo ? " (minimaal {$fixTo})" : '') . '. Test daarna de onderdelen die het gebruiken (sliders, menu\'s, pop-ups).',
+                };
+                $this->add('sec', $G, 'lib_' . preg_replace('/[^a-z0-9]/', '', $lib . $ver), "{$label} {$ver}", $high ? 'bad' : 'warn', count($vul) . ' bekende kwetsbaarhe(i)d(en) in deze versie' . ($fixTo ? ", opgelost vanaf {$fixTo}" : ''), [
+                    $how,
+                    "Bestand: {$src}",
+                    'Het risico hangt af van hoe de bibliotheek gebruikt wordt; de meeste van deze lekken zijn XSS (kwaadaardige scripts) en vereisen een tweede fout. Toch is bijwerken de enige echte oplossing.',
+                ], $high ? 3 : 2, array_map([$this, 'vulnLine'], array_slice($vul, 0, 15)));
+            }
+            if ($okLibs) {
+                $this->add('sec', $G, 'libs_ok', 'JavaScript-bibliotheken zonder bekende lekken', 'good', implode(', ', $okLibs), [], 1);
+            }
+        }
+
+        // ---------- Server en PHP
+        $G = 'Server en PHP';
+        $sw = [];
+        $srv = (string)$this->header('server');
+        $pwr = (string)$this->header('x-powered-by');
+        if (preg_match('#Apache/(\d+\.\d+\.\d+)#i', $srv, $m)) {
+            $sw[] = ['Apache', 'apache-http-server', $m[1]];
+        }
+        if (preg_match('#nginx/(\d+\.\d+\.\d+)#i', $srv, $m)) {
+            $sw[] = ['nginx', 'nginx', $m[1]];
+        }
+        if (preg_match('#PHP/(\d+\.\d+\.\d+)#i', $pwr . ' ' . $srv, $m)) {
+            $sw[] = ['PHP', 'php', $m[1]];
+        }
+        foreach ($sw as [$label, $prod, $ver]) {
+            $e = Vuln::eol($prod, $ver);
+            if (!$e) {
+                $this->add('sec', $G, 'srv_' . $prod, "{$label}-versie", 'info', "{$label} {$ver} (geen levenscyclusgegevens gevonden)", [], 0);
+                continue;
+            }
+            $behind = $e['latest'] && Vuln::lt($ver, $e['latest']);
+            $st = !$e['supported'] ? 'bad' : ($behind ? 'warn' : 'good');
+            $eolTxt = is_string($e['eol']) ? date('d-m-Y', strtotime($e['eol'])) : null;
+            $advice = [];
+            if ($prod === 'php') {
+                $newest = Vuln::newest('php');
+                $advice = [
+                    !$e['supported'] ? "PHP {$e['cycle']} krijgt sinds {$eolTxt} geen beveiligingsupdates meer. Nieuwe lekken in PHP worden voor deze versie niet meer gerepareerd." : "Er is een nieuwere patch: {$e['latest']}. Die bevat beveiligingsreparaties.",
+                    'Waar: in je hostingpaneel. DirectAdmin: "Select PHP version" of "PHP-versie". Plesk: Websites & Domains > PHP. cPanel: "MultiPHP Manager". Kies ' . ($newest ? 'PHP ' . implode('.', array_slice(explode('.', $newest), 0, 2)) : 'de nieuwste versie') . ' of minimaal een versie die nog ondersteund wordt (zie https://www.php.net/supported-versions.php).',
+                    $this->isWp ? 'Werk eerst WordPress, thema en plugins bij en maak een back-up. Controleer na het wisselen de site; gaat er iets mis, zet de vorige versie terug in hetzelfde menu.' : 'Test de site na het wisselen; gaat er iets mis, zet de vorige versie terug in hetzelfde menu.',
+                    'Daarna: zet "expose_php" uit, zodat de versie niet meer zichtbaar is (zie "Softwareversies verborgen").',
+                ];
+            } else {
+                $advice = [
+                    !$e['supported'] ? "{$label} {$e['cycle']} wordt sinds {$eolTxt} niet meer ondersteund." : "Er is een nieuwere versie: {$e['latest']}.",
+                    "De webserver beheert je hostingpartij. Vraag hen om {$label} bij te werken naar {$e['latest']} of nieuwer. Let op: sommige hosts (zoals Ubuntu/Debian-pakketten) repareren lekken zonder het versienummer te verhogen; vraag dat dan na.",
+                    "Vraag tegelijk om het versienummer te verbergen (" . ($prod === 'nginx' ? 'server_tokens off' : 'ServerTokens Prod') . ').',
+                ];
+            }
+            $this->add('sec', $G, 'srv_' . $prod, "{$label}-versie", $st, "{$label} {$ver}" . ($e['latest'] ? ", nieuwste in deze reeks {$e['latest']}" : '') . (!$e['supported'] ? ", niet meer ondersteund sinds {$eolTxt}" : ''), $st === 'good' ? [] : $advice, !$e['supported'] ? 3 : 1);
+        }
+        if (!$sw && ($srv || $pwr)) {
+            $this->add('sec', $G, 'srv_hidden', 'Server- en PHP-versie', 'good', 'Versienummers niet zichtbaar' . ($srv ? " (server: {$srv})" : ''), [], 0.5);
+        }
+
+        // Headers ook buiten de homepage?
+        $probe = $this->origin . '/sitetester-check-' . substr(md5($this->host), 0, 6) . '.txt';
+        $asset = null;
+        foreach ($scripts as $u) {
+            if (parse_url($u, PHP_URL_HOST) === $this->host) {
+                $asset = $u;
+                break;
+            }
+        }
+        $chk = Http::multi(array_filter([$probe, $asset]), 'GET', 10, 5_000);
+        $homeHas = array_filter(['x-content-type-options', 'strict-transport-security', 'x-frame-options'], fn($h) => $this->header($h));
+        if ($homeHas) {
+            $missing = [];
+            foreach ($chk as $u => $r) {
+                if (!$r['status']) {
+                    continue;
+                }
+                $lack = array_filter($homeHas, fn($h) => empty($r['headers'][$h]));
+                if ($lack) {
+                    $missing[] = ($u === $probe ? 'Foutpagina (404)' : 'Bestand ' . basename((string)parse_url($u, PHP_URL_PATH))) . ': mist ' . implode(', ', $lack);
+                }
+            }
+            $this->add('sec', $G, 'headers_everywhere', 'Security headers op alle antwoorden', $missing ? 'warn' : 'good', $missing ? 'Headers staan wel op de homepage, maar niet op elk antwoord van de server' : 'Ook foutpagina\'s en bestanden krijgen de security headers', $missing ? [
+                'Waarschijnlijk zet WordPress of een plugin de headers, in plaats van de webserver. Dan gelden ze niet voor bestanden (scripts, afbeeldingen, uploads) en foutpagina\'s.',
+                'Waar: zet de headers in het bestand .htaccess in de webroot (public_html), bovenaan, buiten het blok "# BEGIN WordPress". Gebruik "Header always set", zodat ze ook bij fouten worden meegestuurd:' . "\n<IfModule mod_headers.c>\n  Header always set X-Content-Type-Options \"nosniff\"\n  Header always set Strict-Transport-Security \"max-age=31536000; includeSubDomains\"\n  Header always set X-Frame-Options \"SAMEORIGIN\"\n  Header always set Referrer-Policy \"strict-origin-when-cross-origin\"\n</IfModule>",
+                'Gebruik je nginx of Cloudflare, zet ze dan daar (Cloudflare: Rules > Transform Rules > Modify Response Header).',
+            ] : [], 1, $missing);
+        }
+
+        // HTTP-methoden
+        $tr = Http::request($this->origin . '/', 'TRACE', 10, 5_000);
+        $op = Http::request($this->origin . '/', 'OPTIONS', 10, 5_000);
+        $allow = strtoupper(implode(',', $op['headers']['allow'] ?? []));
+        $risky = array_values(array_filter(['TRACE', 'PUT', 'DELETE'], fn($m) => str_contains($allow, $m)));
+        $traceOn = $tr['status'] === 200 && stripos($tr['body'], 'TRACE /') !== false;
+        if ($traceOn && !in_array('TRACE', $risky, true)) {
+            $risky[] = 'TRACE';
+        }
+        $this->add('sec', $G, 'methods', 'Onveilige HTTP-methoden uit', $risky ? 'warn' : 'good', $risky ? 'Server accepteert: ' . implode(', ', $risky) : 'TRACE, PUT en DELETE niet aangeboden', $risky ? [
+            'TRACE kan in combinatie met andere fouten cookies lekken; PUT en DELETE horen op een gewone website niet open te staan.',
+            "Apache (.htaccess):\nRewriteEngine On\nRewriteCond %{REQUEST_METHOD} ^(TRACE|TRACK|PUT|DELETE)\nRewriteRule .* - [F]",
+            'Vraag je host ook om "TraceEnable off" in de Apache-configuratie.',
+        ] : [], 1);
+
+        // Oude TLS-versies
+        if (str_starts_with($this->finalUrl, 'https://')) {
+            $old = [];
+            $tested = 0;
+            foreach (['TLS 1.0' => STREAM_CRYPTO_METHOD_TLSv1_0_CLIENT, 'TLS 1.1' => STREAM_CRYPTO_METHOD_TLSv1_1_CLIENT] as $label => $method) {
+                $ctx = stream_context_create(['ssl' => ['crypto_method' => $method, 'verify_peer' => false, 'verify_peer_name' => false, 'SNI_enabled' => true, 'peer_name' => $this->host, 'ciphers' => 'DEFAULT@SECLEVEL=0']]);
+                $fp = @stream_socket_client("ssl://{$this->host}:443", $no, $str, 6, STREAM_CLIENT_CONNECT, $ctx);
+                if ($fp) {
+                    $meta = stream_get_meta_data($fp);
+                    $proto = $meta['crypto']['protocol'] ?? '';
+                    fclose($fp);
+                    $tested++;
+                    if (in_array($proto, ['TLSv1', 'TLSv1.1'], true)) {
+                        $old[] = $label;
+                    }
+                } elseif (stripos((string)$str, 'unsupported protocol') === false && stripos((string)$str, 'no protocols available') === false) {
+                    $tested++; // server weigerde: goed
+                }
+            }
+            if ($tested) {
+                $this->add('sec', $G, 'oldtls', 'Oude TLS-versies uit', $old ? 'warn' : 'good', $old ? 'Server accepteert nog ' . implode(' en ', $old) : 'TLS 1.0 en 1.1 worden geweigerd', $old ? [
+                    'Deze oude versleuteling is niet meer veilig en wordt door browsers niet meer gebruikt. Alleen aanvallers en heel oude systemen hebben er nog iets aan.',
+                    'Vraag je host om alleen TLS 1.2 en 1.3 toe te staan (Apache: "SSLProtocol -all +TLSv1.2 +TLSv1.3"; nginx: "ssl_protocols TLSv1.2 TLSv1.3;"). Via Cloudflare: SSL/TLS > Edge Certificates > Minimum TLS Version = 1.2.',
+                ] : [], 1.5);
+            }
+        }
+
+        // E-mailadressen in de broncode
+        preg_match_all('/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i', strip_tags($this->html) . ' ' . implode(' ', array_map(fn($n) => $n->getAttribute('href'), $this->xp ? $this->q('//a[starts-with(@href,"mailto:")]') : [])), $em);
+        $mails = array_values(array_unique(array_filter(array_map('strtolower', $em[0]), fn($m) => !preg_match('/\.(png|jpe?g|gif|webp|svg|css|js)$/', $m) && !str_contains($m, 'sentry') && !str_contains($m, 'example.'))));
+        if ($mails) {
+            $this->add('sec', 'Informatielekken', 'emails', 'E-mailadressen leesbaar voor bots', 'info', count($mails) . ' adres(sen) leesbaar in de broncode', [
+                'Bots verzamelen deze adressen voor spam en phishing. Voor een contactadres is dat vaak een bewuste keuze; zorg dan dat er een goed spamfilter op staat en gebruik algemene adressen (info@) in plaats van persoonlijke.',
+                $this->isWp ? 'Wil je ze verbergen voor bots, maar zichtbaar houden voor bezoekers? De plugin "Email Address Encoder" doet dat automatisch.' : 'Of gebruik een contactformulier in plaats van een zichtbaar adres.',
+            ], 0, $mails);
+        }
+
+        $this->dnsChecks();
+    }
+
+    /** DNS via DNS-over-HTTPS (Google), zodat we ook DNSSEC-validatie zien. */
+    private function doh(string $name, string $type): array
+    {
+        $r = Http::request('https://dns.google/resolve?name=' . rawurlencode($name) . '&type=' . $type . '&do=1', 'GET', 8, 100_000);
+        $j = json_decode($r['body'], true);
+        return is_array($j) ? $j : [];
+    }
+
+    private function dnsChecks(): void
+    {
+        $G = 'Domein en e-mail';
+        $domain = preg_replace('/^www\./', '', $this->host);
+        $a = $this->doh($domain, 'A');
+        if (!$a) {
+            return; // DNS-dienst niet bereikbaar
+        }
+        $txt = fn(array $j) => array_map(fn($x) => trim(str_replace('" "', '', (string)$x['data']), '"'), array_filter($j['Answer'] ?? [], fn($x) => ($x['type'] ?? 0) === 16));
+
+        // DNSSEC
+        $sec = !empty($a['AD']);
+        $this->add('sec', $G, 'dnssec', 'DNSSEC', $sec ? 'good' : 'warn', $sec ? 'Ingeschakeld en geldig' : 'Niet ingeschakeld', $sec ? [] : [
+            'DNSSEC ondertekent je DNS-gegevens, zodat niemand bezoekers of e-mail ongemerkt naar een valse server kan sturen.',
+            'Waar: bij de partij waar je domeinnaam staat (registrar). Vaak is het één schakelaar: TransIP: Domein > DNSSEC aan. Versio en Vimexx: Domeinbeheer > DNSSEC. Cloudflare: DNS > Settings > Enable DNSSEC (en daarna de DS-record bij je registrar invullen).',
+        ], 1);
+
+        // SPF
+        $spf = array_values(array_filter($txt($this->doh($domain, 'TXT')), fn($t) => stripos($t, 'v=spf1') === 0));
+        $hasMx = !empty(array_filter($this->doh($domain, 'MX')['Answer'] ?? [], fn($x) => ($x['type'] ?? 0) === 15));
+        if (!$spf) {
+            $this->add('sec', $G, 'spf', 'SPF (wie mag mailen namens jou)', $hasMx ? 'bad' : 'warn', 'Geen SPF-record', [
+                'Zonder SPF kan iedereen e-mail versturen die van @' . $domain . ' lijkt te komen (phishing uit jouw naam).',
+                'Waar: DNS-beheer bij je registrar of host. Voeg een TXT-record toe op ' . $domain . '. Je mailprovider geeft de juiste waarde, bijvoorbeeld Microsoft 365: "v=spf1 include:spf.protection.outlook.com -all", Google Workspace: "v=spf1 include:_spf.google.com ~all".' . ($hasMx ? '' : ' Verstuur je nooit mail vanaf dit domein, gebruik dan: "v=spf1 -all".'),
+            ], 2);
+        } else {
+            $s = $spf[0];
+            $weak = str_contains($s, '+all') || str_contains($s, '?all') || count($spf) > 1;
+            $this->add('sec', $G, 'spf', 'SPF (wie mag mailen namens jou)', $weak ? 'warn' : 'good', count($spf) > 1 ? 'Meerdere SPF-records (ongeldig): ' . implode(' | ', $spf) : $s, $weak ? [
+                count($spf) > 1 ? 'Er mag maar één SPF-record zijn. Voeg ze samen tot één TXT-record.' : 'Eindig het SPF-record met "-all" of "~all". "+all" of "?all" laat iedereen namens jou mailen.',
+            ] : [], 2);
+        }
+
+        // DMARC
+        $dm = array_values(array_filter($txt($this->doh('_dmarc.' . $domain, 'TXT')), fn($t) => stripos($t, 'v=DMARC1') === 0));
+        $p = $dm && preg_match('/\bp=(\w+)/i', $dm[0], $m) ? strtolower($m[1]) : null;
+        $st = !$dm ? ($hasMx ? 'bad' : 'warn') : ($p === 'none' ? 'warn' : 'good');
+        $this->add('sec', $G, 'dmarc', 'DMARC (wat te doen met nepmail)', $st, $dm ? $dm[0] : 'Geen DMARC-record', $st === 'good' ? [] : [
+            'DMARC vertelt mailservers wat ze moeten doen met mail die niet door SPF/DKIM komt: doorlaten, in spam zetten of weigeren.',
+            $dm ? 'Je DMARC staat op p=none: nepmail wordt dan nog gewoon bezorgd. Controleer de rapporten een paar weken en zet het daarna op p=quarantine, later p=reject.' : 'Waar: DNS-beheer. Voeg een TXT-record toe met naam "_dmarc" en waarde:' . "\nv=DMARC1; p=quarantine; rua=mailto:" . ($this->email && str_ends_with($this->email, $domain) ? $this->email : "dmarc@{$domain}") . '; adkim=s; aspf=s',
+            'Gratis rapportages lezen kan met bijvoorbeeld dmarcian, Postmark DMARC of Cloudflare DMARC Management.',
+        ], 2);
+
+        // CAA
+        $caa = array_filter($this->doh($domain, 'CAA')['Answer'] ?? [], fn($x) => ($x['type'] ?? 0) === 257);
+        $this->add('sec', $G, 'caa', 'CAA (wie mag certificaten uitgeven)', $caa ? 'good' : 'warn', $caa ? implode(', ', array_map(fn($x) => $x['data'], $caa)) : 'Geen CAA-record', $caa ? [] : [
+            'Een CAA-record legt vast welke partij SSL-certificaten voor je domein mag uitgeven. Dat maakt een vals certificaat lastiger.',
+            'Waar: DNS-beheer. Voeg een CAA-record toe op ' . $domain . ' met: 0 issue "letsencrypt.org" (pas aan als je certificaat van een andere partij komt; je huidige certificaat staat bij "SSL-certificaat").',
+        ], 0.5);
     }
 }

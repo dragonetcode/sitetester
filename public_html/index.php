@@ -78,6 +78,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['do'])) {
                 $_SESSION['flash'] = "Instellingen opgeslagen. Per website worden nu de laatste {$keep} rapporten bewaard.";
                 header('Location: ?page=instellingen');
                 exit;
+            case 'refresh_vulns':
+                $ok = SiteTester\Vuln::wordfence(true);
+                $wst = SiteTester\Vuln::wordfenceStatus();
+                $_SESSION['flash'] = $ok && $wst['updated'] > time() - 300
+                    ? 'Kwetsbaarhedendatabase bijgewerkt: ' . number_format((int)$wst['records'], 0, ',', '.') . ' bekende lekken.'
+                    : 'Bijwerken lukte niet. Controleer de Wordfence-sleutel; de vorige versie van de database blijft in gebruik.';
+                header('Location: ?page=instellingen');
+                exit;
         }
     } catch (Throwable $ex) {
         $error = $ex->getMessage();
@@ -224,6 +232,9 @@ $date = fn($d) => $d ? date('d-m-Y H:i', strtotime($d)) : '';
   <div class="card">
     <p><span class="dot <?= $hasKey ? 'good' : 'warn' ?>"></span> PageSpeed API-sleutel: <?= $hasKey ? 'ingesteld' : 'niet ingesteld' ?></p>
     <p><span class="dot good"></span> Database: <?= !empty(st_config()['db']['host']) ? 'MariaDB/MySQL (' . e(st_config()['db']['name'] ?? '') . ')' : 'lokaal SQLite-bestand (storage/sitetester.sqlite)' ?></p>
+    <?php $wf = SiteTester\Vuln::wordfenceStatus(); ?>
+    <p><span class="dot <?= $wf['key'] && $wf['updated'] ? 'good' : 'warn' ?>"></span> Kwetsbaarhedendatabase (Wordfence): <?= !$wf['key'] ? 'geen sleutel ingesteld' : ($wf['updated'] ? number_format((int)$wf['records'], 0, ',', '.') . ' lekken, bijgewerkt ' . date('d-m-Y H:i', $wf['updated']) : 'nog niet opgehaald') ?>
+    <?php if ($wf['key']): ?></p><form method="post" style="margin:0 0 12px"><input type="hidden" name="csrf" value="<?= e(st_csrf()) ?>"><input type="hidden" name="do" value="refresh_vulns"><button type="submit" class="ghost small-btn">Nu bijwerken</button> <span class="muted">Gebeurt ook automatisch elke 24 uur. Duurt ongeveer een halve minuut.</span></form><?php else: ?></p><?php endif; ?>
     <p><span class="dot <?= (st_config()['password'] ?? '') !== '' ? 'good' : 'info' ?>"></span> Wachtwoord: <?= (st_config()['password'] ?? '') !== '' ? 'aan' : 'uit (prima lokaal, niet online)' ?></p>
   </div>
   <?php if (!$hasKey): ?>
@@ -232,6 +243,15 @@ $date = fn($d) => $d ? date('d-m-Y H:i', strtotime($d)) : '';
     <li>Ga naar <a href="https://developers.google.com/speed/docs/insights/v5/get-started" target="_blank" rel="noopener">developers.google.com/speed/docs/insights/v5/get-started</a> en klik op <b>Get a Key</b>.</li>
     <li>Kies of maak een Google Cloud-project; de sleutel wordt direct getoond. Kopieer hem.</li>
     <li>Lokaal: zet hem in <code>config.php</code> (naast <code>public_html</code>) bij <code>pagespeed_key</code>. Online: zet hem als secret <code>PAGESPEED_KEY</code> in het GitHub-environment; de deploy maakt de config aan.</li>
+  </ol>
+  <?php endif; ?>
+  <?php if (!$wf['key']): ?>
+  <h2 id="wordfence">Gratis Wordfence-sleutel instellen (bekende lekken in WordPress)</h2>
+  <ol class="card">
+    <li>Maak een gratis account op <a href="https://www.wordfence.com/" target="_blank" rel="noopener">wordfence.com</a>.</li>
+    <li>Ga in je account naar <b>Integrations</b> (Wordfence Intelligence) en maak een API-sleutel aan. Kopieer hem.</li>
+    <li>Online: zet hem als secret <code>WORDFENCE_KEY</code> in het GitHub-environment. Lokaal: zet hem in <code>config.php</code> bij <code>wordfence_key</code>.</li>
+    <li>Daarna vergelijkt elke scan WordPress, plugins en thema's met alle bekende lekken (CVE's). JavaScript-bibliotheken, PHP en de webserver worden ook zonder sleutel al gecontroleerd.</li>
   </ol>
   <?php endif; ?>
 </main>

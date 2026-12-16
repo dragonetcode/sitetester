@@ -23,6 +23,7 @@ jobs:
       - name: config.php aanmaken uit secrets
         env:
           PAGESPEED_KEY: ${{ secrets.PAGESPEED_KEY || vars.PAGESPEED_KEY }}
+          WORDFENCE_KEY: ${{ secrets.WORDFENCE_KEY || vars.WORDFENCE_KEY }}
           SITETESTER_PASSWORD: ${{ secrets.SITETESTER_PASSWORD }}
           DB_HOST: ${{ secrets.DB_HOST || vars.DB_HOST }}
           DB_NAME: ${{ secrets.DB_NAME || vars.DB_NAME }}
@@ -34,6 +35,7 @@ jobs:
           if [ -z "$DB_HOST" ] || [ -z "$DB_NAME" ]; then echo "::error::DB_HOST en/of DB_NAME ontbreekt in het environment."; exit 1; fi
           php -r 'file_put_contents("config.php", "<?php\nreturn " . var_export([
             "pagespeed_key" => getenv("PAGESPEED_KEY") ?: "",
+            "wordfence_key" => getenv("WORDFENCE_KEY") ?: "",
             "password" => getenv("SITETESTER_PASSWORD"),
             "db" => ["host" => getenv("DB_HOST"), "name" => getenv("DB_NAME"), "user" => getenv("DB_USER"), "password" => getenv("DB_PASSWORD"), "port" => getenv("DB_PORT") ?: ""],
           ], true) . ";\n");'
@@ -62,7 +64,7 @@ jobs:
           mkdir -p -f "$FTP_PATH/storage/reports"
           mirror --reverse --delete --verbose --parallel=4 \
             --exclude-glob .git* --exclude ^\.git/ --exclude ^\.github/ --exclude ^\.idea/ --exclude-glob .DS_Store \
-            --exclude ^storage/reports/ --exclude ^storage/sitetester\.sqlite \
+            --exclude ^storage/reports/ --exclude ^storage/sitetester\.sqlite --exclude ^storage/vuln/ \
             ./ "$FTP_PATH"
           bye
           LFTP
