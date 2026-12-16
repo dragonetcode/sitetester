@@ -24,7 +24,7 @@ const advice = steps => {
   if (!steps.length) return '';
   return '<ol>' + steps.map(s => {
     const [first, ...rest] = s.split('\n');
-    return '<li>' + md(first) + (rest.length ? '<pre>' + esc(rest.join('\n')) + '</pre>' : '') + '</li>';
+    return '<li>' + md(first) + (rest.length ? '<div class="code"><pre>' + esc(rest.join('\n')) + '</pre><button type="button" class="ghost cp">Kopieer</button></div>' : '') + '</li>';
   }).join('') + '</ol>';
 };
 
@@ -186,6 +186,12 @@ async function loadList() {
       : '<p class="muted">Nog geen rapporten.</p>';
   } catch (e) { /* lijst is niet kritisch */ }
 }
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('.cp');
+  if (!b) return;
+  navigator.clipboard.writeText(b.previousElementSibling.textContent).then(() => { b.textContent = 'Gekopieerd'; setTimeout(() => b.textContent = 'Kopieer', 1500); });
+});
 
 $('#f').addEventListener('submit', e => { e.preventDefault(); const u = $('#u').value.trim(); if (u) scan(u); });
 

@@ -23,6 +23,14 @@ final class Checker
     private ?DOMXPath $xp = null;
     private ?string $robotsTxt = null;
     private bool $isWp = false;
+    private ?string $plugin = null;   // Yoast SEO, Rank Math, ...
+    private ?string $builder = null;  // Elementor, Divi, Gutenberg, ...
+    private array $socials = [];
+    private ?string $phone = null;
+    private ?string $email = null;
+    private ?string $siteName = null;
+    private ?string $logo = null;
+    private string $server = '';
 
     public function __construct(string $url)
     {
@@ -133,7 +141,245 @@ final class Checker
                 }
             }
         }
+        $h = $this->html;
+        if (stripos($h, 'yoast') !== false) {
+            $this->plugin = 'Yoast SEO';
+        } elseif (stripos($h, 'rank-math') !== false || stripos($h, 'rank math') !== false) {
+            $this->plugin = 'Rank Math';
+        } elseif (stripos($h, 'aioseo') !== false) {
+            $this->plugin = 'All in One SEO';
+        } elseif (stripos($h, 'seopress') !== false) {
+            $this->plugin = 'SEOPress';
+        }
+        if (stripos($h, 'elementor') !== false) {
+            $this->builder = 'Elementor';
+        } elseif (str_contains($h, 'et_pb_')) {
+            $this->builder = 'Divi';
+        } elseif (str_contains($h, 'vc_row') || str_contains($h, 'wpb_')) {
+            $this->builder = 'WPBakery';
+        } elseif ($this->isWp && str_contains($h, 'wp-block-')) {
+            $this->builder = 'Gutenberg';
+        }
+        $this->meta['seo_plugin'] = $this->plugin;
+        $this->meta['builder'] = $this->builder;
+        $this->server = strtolower((string)$this->header('server'));
+
+        foreach ($this->q('//a[@href]') as $a) {
+            $href = trim($a->getAttribute('href'));
+            if (!$this->phone && stripos($href, 'tel:') === 0) {
+                $this->phone = preg_replace('/[^\d+]/', '', substr($href, 4));
+            } elseif (!$this->email && stripos($href, 'mailto:') === 0) {
+                $this->email = strtok(substr($href, 7), '?');
+            } elseif (preg_match('#^https?://(www\.)?(facebook|instagram|linkedin|youtube|x|twitter|tiktok|pinterest|vimeo)\.com/[^?\#]+#i', $href, $m)
+                && !preg_match('#/(sharer|share|intent|dialog)#i', $href)) {
+                $this->socials[rtrim($m[0], '/')] = true;
+            }
+        }
+        $this->socials = array_keys($this->socials);
+        $this->siteName = $this->attr('//meta[@property="og:site_name"]', 'content') ?: null;
+        if (!$this->siteName) {
+            $t = $this->q('//title')[0] ?? null;
+            $parts = $t ? preg_split('/\s[|\-–—]\s/u', $this->text($t)) : [];
+            $this->siteName = $parts ? trim(end($parts)) : $this->host;
+        }
+        foreach ($this->q('//img') as $img) {
+            $sig = strtolower($img->getAttribute('class') . ' ' . $img->getAttribute('src') . ' ' . $img->getAttribute('alt'));
+            if (str_contains($sig, 'logo')) {
+                $this->logo = Http::absolute($img->getAttribute('src') ?: $img->getAttribute('data-src'), $this->finalUrl);
+                break;
+            }
+        }
     }
+
+    // ------------------------------------------------------------------ advieshulpjes
+
+    /** Kies de juiste instructie voor het CMS/de SEO-plugin van de site. */
+    private function cms(array $opt): string
+    {
+        $key = match (true) {
+            $this->plugin === 'Yoast SEO' && isset($opt['yoast']) => 'yoast',
+            $this->plugin === 'Rank Math' && isset($opt['rankmath']) => 'rankmath',
+            $this->isWp && isset($opt['wp']) => 'wp',
+            default => 'other',
+        };
+        return $opt[$key] ?? ($opt['other'] ?? '');
+    }
+
+    /** Hoe open je de homepage in de editor van deze site? */
+    private function editHome(bool $builder = true): string
+    {
+        if (!$this->isWp) {
+            return 'Open de homepage in de editor van je CMS of in het templatebestand.';
+        }
+        $b = !$builder ? ($this->builder && $this->builder !== 'Gutenberg' ? ' in de gewone WordPress-editor (niet via ' . $this->builder . ')' : '') : match ($this->builder) {
+            'Elementor' => ' en klik op "Bewerken met Elementor"',
+            'Divi' => ' en klik op "Enable Visual Builder"',
+            'WPBakery' => ' en open de WPBakery-editor',
+            default => '',
+        };
+        return 'Ga in WordPress naar Pagina\'s, open de pagina die als homepage is ingesteld (zie Instellingen > Lezen)' . $b . '.';
+    }
+
+    private const FIELD_NL = ['name' => 'bedrijfsnaam', 'url' => 'website-URL', 'logo' => 'logo', 'telephone' => 'telefoonnummer', 'email' => 'e-mailadres', 'address' => 'adres', 'sameAs' => 'links naar social-media-profielen (sameAs)'];
+
+    /** Postcode + plaats uit de zichtbare tekst, als die er staat. */
+    private function postal(): array
+    {
+        if (preg_match('/\b(\d{4}\s?[A-Z]{2})\s+([A-Z][a-zà-ÿ\'\-]+(?:[\s\-][A-Z][a-zà-ÿ]+)?)/u', $this->visibleText(), $m)) {
+            return [$m[1], $m[2]];
+        }
+        return ['VUL-IN', 'VUL-IN'];
+    }
+
+    /** Stappen om ontbrekende organisatievelden in te vullen, per CMS. */
+    private function orgWhere(array $missing): array
+    {
+        $steps = [];
+        $soc = $this->socials ? ' Gevonden op je site: ' . implode(', ', $this->socials) . '.' : '';
+        $contact = array_values(array_intersect($missing, ['telephone', 'email', 'address']));
+        if ($this->plugin === 'Yoast SEO') {
+            if (array_intersect($missing, ['name', 'logo'])) {
+                $steps[] = 'Waar (naam/logo): Yoast SEO > Instellingen > Site-weergave > kies "Organisatie" en vul de organisatienaam en het logo in (minimaal 112x112 px).';
+            }
+            if (in_array('sameAs', $missing, true)) {
+                $steps[] = 'Waar (social media): Yoast SEO > Instellingen > Site-weergave > "Andere profielen": vul de URL\'s van je Facebook-, Instagram-, LinkedIn- en YouTube-pagina in.' . $soc;
+            }
+            if ($contact) {
+                $steps[] = 'Waar (' . implode(', ', array_map(fn($f) => self::FIELD_NL[$f], $contact)) . '): de gratis Yoast-versie heeft hier geen velden voor. Kies Yoast Local SEO (betaald), of voeg het gratis toe met de plugin WPCode: Code Snippets > + Snippet toevoegen > "Aangepaste PHP-code" > plak onderstaande code > zet op Actief. Dit vult de bestaande Yoast-organisatie aan, zonder dubbel schema:';
+                $steps[] = $this->yoastFilter($contact);
+            }
+        } elseif ($this->plugin === 'Rank Math') {
+            $steps[] = 'Waar: Rank Math > Dashboard > Modules > zet "Local SEO & Knowledge Graph" aan. Ga daarna naar Rank Math > Titels & Meta > Lokale SEO, kies "Organisatie" en vul naam, logo, e-mail, telefoon, adres en eventueel openingstijden in.';
+            if (in_array('sameAs', $missing, true)) {
+                $steps[] = 'Social media (sameAs): Rank Math > Titels & Meta > Social Meta, en/of het veld voor social profielen in Lokale SEO.' . $soc;
+            }
+        } elseif ($this->isWp) {
+            $steps[] = 'Waar: installeer Yoast SEO of Rank Math (gratis) en vul daar de organisatiegegevens in. Of plak onderstaand blok met de gratis plugin WPCode (Code Snippets > + Snippet toevoegen > HTML-snippet > Locatie: Site-brede header):';
+            $steps[] = $this->orgSnippet($missing);
+        } else {
+            $steps[] = 'Waar: plak onderstaand blok in de <head> van het template (of via de "eigen code/header"-instelling van je CMS). Vervang VUL-IN door de juiste gegevens:';
+            $steps[] = $this->orgSnippet($missing);
+        }
+        $steps[] = 'Controleer het resultaat met https://validator.schema.org/#url=' . rawurlencode($this->finalUrl) . ' (zoek naar "Organization").';
+        return $steps;
+    }
+
+    private function yoastFilter(array $fields): string
+    {
+        [$pc, $city] = $this->postal();
+        $lines = [];
+        if (in_array('telephone', $fields, true)) {
+            $lines[] = "    \$data['telephone'] = '" . ($this->phone ?: '+31VUL-IN') . "';";
+        }
+        if (in_array('email', $fields, true)) {
+            $lines[] = "    \$data['email'] = '" . ($this->email ?: 'VUL-IN') . "';";
+        }
+        if (in_array('address', $fields, true)) {
+            $lines[] = "    \$data['address'] = [\n        '@type' => 'PostalAddress',\n        'streetAddress' => 'VUL-IN straat en huisnummer',\n        'postalCode' => '{$pc}',\n        'addressLocality' => '{$city}',\n        'addressCountry' => 'NL',\n    ];";
+        }
+        return "Code (PHP):\nadd_filter('wpseo_schema_organization', function (\$data) {\n" . implode("\n", $lines) . "\n    return \$data;\n});";
+    }
+
+    private function orgSnippet(array $fields): string
+    {
+        [$pc, $city] = $this->postal();
+        $d = ['@context' => 'https://schema.org', '@type' => 'Organization', 'name' => $this->siteName ?: 'VUL-IN', 'url' => $this->origin . '/'];
+        if (in_array('logo', $fields, true)) {
+            $d['logo'] = $this->logo ?: $this->origin . '/VUL-IN/logo.png';
+        }
+        if (in_array('telephone', $fields, true)) {
+            $d['telephone'] = $this->phone ?: '+31VUL-IN';
+        }
+        if (in_array('email', $fields, true)) {
+            $d['email'] = $this->email ?: 'VUL-IN';
+        }
+        if (in_array('address', $fields, true)) {
+            $d['address'] = ['@type' => 'PostalAddress', 'streetAddress' => 'VUL-IN', 'postalCode' => $pc, 'addressLocality' => $city, 'addressCountry' => 'NL'];
+        }
+        if (in_array('sameAs', $fields, true)) {
+            $d['sameAs'] = $this->socials ?: ['https://www.linkedin.com/company/VUL-IN'];
+        }
+        return "Code (alles wat al bekend was van je site is ingevuld; vervang VUL-IN):\n<script type=\"application/ld+json\">\n" . json_encode($d, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n</script>";
+    }
+
+    private function cspDirectives(string $csp): array
+    {
+        return array_values(array_filter(array_map('trim', explode(';', $csp))));
+    }
+
+    private function cspWeakAdvice(string $csp): array
+    {
+        $bad = [];
+        foreach ($this->cspDirectives($csp) as $d) {
+            if (preg_match("/^(script-src|default-src)\b.*'(unsafe-inline|unsafe-eval)'/", $d, $m)) {
+                $bad[] = $m[1] . " bevat '" . $m[2] . "'";
+            }
+        }
+        return [
+            'Je CSP is er, maar heeft een zwakke plek: ' . ($bad ? implode(' en ', $bad) : "scripts mogen inline ('unsafe-inline')") . '. Daardoor beschermt hij niet tegen ingevoegde scripts (XSS), het belangrijkste doel van een CSP.',
+            "Oplossing in stappen: verplaats inline <script>-blokken naar losse .js-bestanden, of geef ze een nonce (een willekeurige code per pagina) en zet die in de header als 'nonce-...'. Haal daarna 'unsafe-inline' uit script-src.",
+            'Dit vergt meestal een aanpassing in het thema of de code; scripts van tagmanagers en cookiebanners (Google Tag Manager, iubenda) moeten dan ook met een nonce geladen worden. Het is geen urgent lek, wel een verbetering.',
+            'De volledige CSP staat hieronder, regel voor regel.',
+        ];
+    }
+
+    private function cspProposal(): string
+    {
+        $hosts = [];
+        foreach ($this->q('//script[@src]') as $s) {
+            $h = parse_url(Http::absolute($s->getAttribute('src'), $this->finalUrl), PHP_URL_HOST);
+            if ($h && $h !== $this->host) {
+                $hosts[$h] = true;
+            }
+        }
+        $ext = $hosts ? ' ' . implode(' ', array_map(fn($h) => "https://{$h}", array_keys($hosts))) : '';
+        return "default-src 'self'; script-src 'self' 'unsafe-inline'{$ext}; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: https:; font-src 'self' data: https:; frame-ancestors 'self'; upgrade-insecure-requests";
+    }
+
+    private function cookieAdvice(array $bad): array
+    {
+        $out = [];
+        $names = array_map(fn($b) => strtok($b, ':'), $bad);
+        if (preg_grep('/^PHPSESSID$/i', $names)) {
+            $out[] = 'PHPSESSID is het sessiecookie van PHP. ' . ($this->isWp ? 'WordPress zelf gebruikt dit niet: een plugin (vaak een formulier-, shop- of cookieplugin) start een sessie voor elke bezoeker. Dat maakt de site ook trager, omdat caching dan vaak niet werkt.' : '');
+            $out[] = 'Waar: zet de cookievlaggen in de PHP-instellingen van je hosting (DirectAdmin: "Select PHP version > Options", Plesk: "PHP Settings"), of maak in de webroot (public_html) een bestand .user.ini met:' . "\nsession.cookie_secure = 1\nsession.cookie_httponly = 1\nsession.cookie_samesite = \"Lax\"";
+            if ($this->isWp) {
+                $out[] = 'Wil je weten welke plugin het is? Zet plugins één voor één uit (bij voorkeur op een testkopie) en kijk in de browser (F12 > Application > Cookies) wanneer PHPSESSID verdwijnt.';
+            }
+        }
+        $other = array_diff($names, ['PHPSESSID']);
+        if ($other) {
+            $out[] = 'Overige cookies (' . implode(', ', $other) . ') worden door je site of een plugin gezet. Zoek in de instellingen van die plugin naar "secure cookies", of vraag de leverancier om Secure; HttpOnly; SameSite=Lax te zetten.';
+        }
+        $out[] = 'Wat de vlaggen doen: Secure = alleen via HTTPS versturen; HttpOnly = niet leesbaar voor JavaScript (beschermt tegen sessiediefstal); SameSite = niet meesturen vanaf andere sites.';
+        return $out;
+    }
+
+    /** Hoe pas je het niveau van een kop aan in de editor van deze site? */
+    private function headingHow(string $level = 'het juiste niveau'): string
+    {
+        return match ($this->builder) {
+            'Elementor' => "Klik op de kop (Heading-widget) en kies in het linkerpaneel onder Inhoud > HTML-tag: {$level}.",
+            'Divi' => "Open de module-instellingen van de kop > Ontwerp > Koptekst > Kopniveau: {$level}.",
+            'WPBakery' => "Open het element (Custom Heading) en kies bij Element tag: {$level}.",
+            'Gutenberg' => "Klik op het kop-blok en kies in de werkbalk erboven (de knop met H2/H3) {$level}.",
+            default => $this->isWp ? "Selecteer de kop in de editor en kies {$level} in de werkbalk of de instellingen van het element." : "Pas in de HTML de tag aan naar {$level}.",
+        };
+    }
+
+    /** Waar en hoe je een HTTP-header toevoegt op deze server. */
+    private function headerHow(string $apache, string $nginx): string
+    {
+        if (str_contains($this->server, 'cloudflare')) {
+            $intro = 'Je site loopt via Cloudflare. Het eenvoudigst: Cloudflare-dashboard > je domein > Rules > Transform Rules > "Modify Response Header" > Add. Of op de server zelf, in .htaccess in de webroot (public_html):';
+        } elseif (str_contains($this->server, 'nginx')) {
+            return "Waar: in het nginx-serverblok van dit domein (vraag je host als je daar niet bij kunt), daarna nginx herladen:\n{$nginx}";
+        } else {
+            $intro = 'Waar: in het bestand .htaccess in de webroot (meestal public_html), via FTP of het bestandsbeheer van je hosting. Zet dit bovenaan het bestand, boven "# BEGIN WordPress" als die er staat:';
+        }
+        return "{$intro}\n<IfModule mod_headers.c>\n  {$apache}\n</IfModule>";
+    }
+
 
     private function q(string $xpath): array
     {
@@ -316,15 +562,21 @@ final class Checker
         $title = $titleNode ? $this->text($titleNode) : '';
         $tl = $this->len($title);
         $titles = count($this->q('//head/title'));
+        $whereTitle = $this->cms([
+            'yoast' => 'Waar: ' . $this->editHome(false) . ' Scrol in de editor naar het Yoast SEO-blok en pas "SEO-titel" aan. Toont je homepage de laatste berichten? Dan staat hij bij Yoast SEO > Instellingen > Inhoudstypen > Homepage.',
+            'rankmath' => 'Waar: ' . $this->editHome(false) . ' Klik rechtsboven op het Rank Math-icoon > "Bewerk snippet" > Titel. Toont je homepage de laatste berichten? Dan staat hij bij Rank Math > Titels & Meta > Homepage.',
+            'wp' => 'Waar: installeer een SEO-plugin (Yoast SEO of Rank Math, allebei gratis). Daarna kun je per pagina onder de editor de SEO-titel invullen.',
+            'other' => 'Waar: in de SEO-instellingen van je CMS, of in de <title>-tag in de <head> van het template.',
+        ]);
         if ($title === '') {
             $this->add('seo', $G, 'title', 'Paginatitel', 'bad', 'Geen <title> gevonden', [
-                'Voeg een unieke <title> toe van 30 tot 60 tekens.',
-                'Zet het belangrijkste zoekwoord vooraan en eindig met de merknaam, bijv. "Dienst in Plaats | Merk".',
+                $whereTitle,
+                'Schrijf een unieke titel van 30 tot 60 tekens: belangrijkste zoekwoord vooraan, merknaam achteraan, bijv. "Dienst in Plaats | ' . $this->siteName . '".',
             ], 3);
         } elseif ($tl < 30 || $tl > 60) {
             $this->add('seo', $G, 'title', 'Paginatitel', 'warn', "\"{$title}\" ({$tl} tekens)", [
-                $tl < 30 ? 'De titel is kort: breid hem uit tot 30 tot 60 tekens met je belangrijkste zoekwoord en plaats.' : 'De titel is te lang en wordt in Google afgekapt: kort hem in tot maximaal 60 tekens.',
-                'Zet het belangrijkste zoekwoord vooraan.',
+                $tl < 30 ? "De titel is {$tl} tekens; Google toont er ongeveer 60. Benut die ruimte: voeg toe wat je doet en waar, bijv. \"{$title} | Dienst in Plaats\"." : 'De titel is ' . $tl . ' tekens; Google kapt af na ongeveer 60. Zichtbaar blijft: "' . mb_substr($title, 0, 57) . '…". Kort hem in of zet de merknaam achteraan.',
+                $whereTitle,
             ], 3);
         } else {
             $this->add('seo', $G, 'title', 'Paginatitel', 'good', "\"{$title}\" ({$tl} tekens)", [], 3);
@@ -335,15 +587,21 @@ final class Checker
 
         $desc = $this->attr('//meta[translate(@name,"DESCRIPTION","description")="description"]', 'content') ?? '';
         $dl = $this->len($desc);
+        $whereDesc = $this->cms([
+            'yoast' => 'Waar: ' . $this->editHome(false) . ' Scrol naar het Yoast SEO-blok en pas "Metabeschrijving" aan (of bij een berichtenoverzicht: Yoast SEO > Instellingen > Inhoudstypen > Homepage).',
+            'rankmath' => 'Waar: ' . $this->editHome(false) . ' Klik rechtsboven op het Rank Math-icoon > "Bewerk snippet" > Beschrijving (of Rank Math > Titels & Meta > Homepage).',
+            'wp' => 'Waar: installeer Yoast SEO of Rank Math (gratis); daarna vul je per pagina onder de editor de metabeschrijving in.',
+            'other' => 'Waar: in de SEO-instellingen van je CMS, of als <meta name="description" content="..."> in de <head>.',
+        ]);
         if ($desc === '') {
             $this->add('seo', $G, 'description', 'Meta description', 'bad', 'Geen meta description', [
-                'Schrijf per pagina een unieke meta description van 120 tot 160 tekens.',
-                'Beschrijf wat de bezoeker vindt, noem het zoekwoord en sluit af met een aansporing ("Vraag een offerte aan").',
-                $this->isWp ? 'In WordPress: vul hem in via Yoast SEO / Rank Math onder de pagina-editor.' : 'Vul hem in via de SEO-instellingen van je CMS.',
+                $whereDesc,
+                'Schrijf 120 tot 160 tekens: wat vindt de bezoeker hier, voor wie, waar, en sluit af met een aansporing. Voorbeeld: "' . $this->siteName . ': [wat je doet] in [plaats/regio]. [Belangrijkste voordeel]. Bekijk het aanbod of neem contact op."',
             ], 2);
         } elseif ($dl < 70 || $dl > 160) {
             $this->add('seo', $G, 'description', 'Meta description', 'warn', "{$dl} tekens: \"{$desc}\"", [
-                $dl < 70 ? 'Breid de description uit tot 120 tot 160 tekens.' : 'Kort de description in tot maximaal 160 tekens, anders wordt hij afgekapt.',
+                $dl < 70 ? "De description is {$dl} tekens; Google toont er tot ongeveer 160. Vul aan met wat je onderscheidt (specialisme, regio, voordeel) en een aansporing." : "De description is {$dl} tekens, " . ($dl - 160) . ' te veel. Google toont ongeveer: "' . mb_substr($desc, 0, 155) . '…". Haal een paar woorden weg zodat de hele zin zichtbaar blijft.',
+                $whereDesc,
             ], 2);
         } else {
             $this->add('seo', $G, 'description', 'Meta description', 'good', "{$dl} tekens: \"{$desc}\"", [], 2);
@@ -397,9 +655,14 @@ final class Checker
         }
         $missingOg = array_diff(['og:title', 'og:description', 'og:image'], $og);
         $this->add('seo', $G, 'opengraph', 'Open Graph (social delen)', $missingOg ? 'warn' : 'good', $og ? 'Aanwezig: ' . implode(', ', $og) : 'Geen Open Graph tags', $missingOg ? [
-            'Voeg ontbrekende tags toe: ' . implode(', ', $missingOg) . '.',
-            'Gebruik voor og:image een afbeelding van 1200x630 px.',
-            $this->isWp ? 'Yoast SEO en Rank Math vullen deze automatisch; controleer of het tabblad "Social" is ingevuld.' : 'Veel CMS\'en hebben hier een social/SEO-instelling voor.',
+            'Ontbreekt: ' . implode(', ', $missingOg) . '. Dit bepaalt hoe de link eruitziet als iemand hem deelt via WhatsApp, LinkedIn of Facebook.',
+            $this->cms([
+                'yoast' => 'Waar: ' . $this->editHome(false) . ' Yoast SEO-blok > tabblad "Social": kies een afbeelding (1200x630 px). Een standaardafbeelding voor de hele site zet je bij Yoast SEO > Instellingen > Site-weergave.',
+                'rankmath' => 'Waar: ' . $this->editHome(false) . ' Rank Math-icoon > "Bewerk snippet" > tabblad Social. Standaardafbeelding: Rank Math > Titels & Meta > Algemeen > OpenGraph-miniatuur.',
+                'wp' => 'Waar: installeer Yoast SEO of Rank Math; die zetten de Open Graph-tags automatisch.',
+                'other' => "Waar: in de <head>:\n<meta property=\"og:title\" content=\"...\">\n<meta property=\"og:description\" content=\"...\">\n<meta property=\"og:image\" content=\"https://{$this->host}/pad/naar/afbeelding-1200x630.jpg\">",
+            ]),
+            'Controleer het resultaat met https://www.opengraph.xyz/url/' . rawurlencode($this->finalUrl),
         ] : [], 1);
 
         $hreflang = $this->q('//link[@hreflang]');
@@ -414,12 +677,14 @@ final class Checker
             $this->add('seo', $G, 'h1', 'H1-kop', 'good', '"' . $h1s[0] . '"', [], 2);
         } elseif (count($h1s) === 0) {
             $this->add('seo', $G, 'h1', 'H1-kop', 'bad', 'Geen H1 gevonden', [
-                'Geef elke pagina precies één H1 die het onderwerp beschrijft, met het belangrijkste zoekwoord.',
-                'Gebruik het logo niet als H1.',
+                'Geef de homepage precies één H1: de hoofdkop bovenaan die zegt wat je doet, bijv. "Verhuur van professionele audioapparatuur". Het logo hoort geen H1 te zijn.',
+                $this->editHome() . ' ' . $this->headingHow('H1'),
             ], 2);
         } else {
             $this->add('seo', $G, 'h1', 'H1-kop', 'warn', count($h1s) . ' H1-koppen: ' . implode(' | ', array_slice($h1s, 0, 4)), [
-                'Gebruik precies één H1 per pagina; maak van de overige H2 of H3.',
+                'Houd "' . $h1s[0] . '" als H1 en maak van de andere (' . implode(', ', array_map(fn($t) => '"' . $t . '"', array_slice($h1s, 1, 4))) . ') een H2.',
+                $this->editHome() . ' ' . $this->headingHow('H2'),
+                'Staat een H1 in de header of footer van elke pagina (bijv. de sitenaam)? Dan zit hij in het thema: ' . ($this->builder === 'Elementor' ? 'Elementor > Templates > Theme Builder > Header.' : 'Weergave > Editor (blokthema) of Weergave > Customizer, of het headerbestand van het thema.'),
             ], 2);
         }
 
@@ -428,18 +693,28 @@ final class Checker
             $levels[] = ['l' => (int)substr($h->nodeName, 1), 't' => mb_substr($this->text($h), 0, 90)];
         }
         $skips = [];
-        $prev = 0;
-        foreach ($levels as $h) {
-            if ($prev && $h['l'] > $prev + 1) {
-                $skips[] = "H{$prev} naar H{$h['l']} (\"{$h['t']}\")";
+        $fixes = [];
+        $prev = null;
+        foreach ($levels as $i => $h) {
+            if ($prev && $h['l'] > $prev['l'] + 1) {
+                $skips[] = "H{$prev['l']} naar H{$h['l']} (\"{$h['t']}\")";
+                $want = $prev['l'] + 1;
+                $fixes[] = "Kop \"{$h['t']}\" is nu een H{$h['l']}, maar staat direct na de H{$prev['l']} \"{$prev['t']}\". Maak er een H{$want} van.";
             }
-            $prev = $h['l'];
+            if ($i === 0 && $h['l'] > 1 && count($levels) > 1) {
+                $fixes[] = "De eerste kop op de pagina is \"{$h['t']}\" (H{$h['l']}), nog vóór de H1. Is het een ondertitel of slogan? Maak er dan gewone tekst (paragraaf) van, of zet hem ná de H1.";
+            }
+            $prev = $h;
         }
         $h2 = count(array_filter($levels, fn($h) => $h['l'] === 2));
         if ($h2 === 0) {
             $this->add('seo', $G, 'headings', 'Kopstructuur', 'warn', 'Geen H2-koppen', ['Deel de tekst op met H2-tussenkoppen die de subonderwerpen beschrijven.'], 1, $levels);
         } elseif ($skips) {
-            $this->add('seo', $G, 'headings', 'Kopstructuur', 'warn', count($skips) . ' sprong(en) in de kopvolgorde', ['Gebruik koppen in volgorde (H1 > H2 > H3) zonder niveaus over te slaan; kies koppen op betekenis, niet op lettergrootte.'], 1, array_merge($skips, ['---'], array_map(fn($h) => "H{$h['l']}: {$h['t']}", $levels)));
+            $this->add('seo', $G, 'headings', 'Kopstructuur', 'warn', count($skips) . ' sprong(en) in de kopvolgorde', array_merge(
+                ['Op ' . $this->finalUrl . ':'],
+                $fixes,
+                [$this->editHome() . ' ' . $this->headingHow(), 'Wil je de kop er groter of kleiner uit laten zien? Pas dan de lettergrootte aan (Stijl/Typografie), niet het kopniveau.'],
+            ), 1, array_merge($skips, ['---'], array_map(fn($h) => "H{$h['l']}: {$h['t']}", $levels)));
         } else {
             $this->add('seo', $G, 'headings', 'Kopstructuur', 'good', count($levels) . ' koppen, logische volgorde', [], 1, array_map(fn($h) => "H{$h['l']}: {$h['t']}", $levels));
         }
@@ -477,7 +752,8 @@ final class Checker
             $this->add('seo', $G, 'alt', 'Alt-teksten afbeeldingen', count($noAlt) / count($imgs) > 0.3 ? 'bad' : 'warn', count($noAlt) . ' van ' . count($imgs) . ' afbeeldingen zonder alt', [
                 'Geef elke inhoudelijke afbeelding een korte, beschrijvende alt-tekst (wat staat erop, eventueel met zoekwoord).',
                 'Gebruik alt="" alleen voor puur decoratieve afbeeldingen.',
-                $this->isWp ? 'In WordPress: Media > Bibliotheek > afbeelding > "Alternatieve tekst". Let op: bestaande blokken nemen dat niet altijd over.' : 'Pas de alt-teksten aan in je CMS of template.',
+                'Het gaat om deze bestanden (zie de lijst hieronder): ' . implode(', ', array_slice($noAlt, 0, 8)) . (count($noAlt) > 8 ? ' en meer' : '') . '.',
+                $this->isWp ? 'Waar: ' . $this->editHome() . ' Klik op de afbeelding en vul ' . ($this->builder === 'Elementor' ? 'in het linkerpaneel bij de afbeelding (of via "Media kiezen") het veld "Alternatieve tekst" in.' : 'in de zijbalk rechts het veld "Alternatieve tekst" in.') . ' Staat de afbeelding in de header/footer of een slider, zoek hem dan op bestandsnaam in Media > Bibliotheek en vul daar "Alternatieve tekst" in; let op dat sommige blokken die pas overnemen als je de afbeelding opnieuw kiest.' : 'Waar: voeg in het template of CMS bij elke <img> een alt="..." toe.',
             ], 1, array_slice($noAlt, 0, 30));
         }
 
@@ -529,7 +805,7 @@ final class Checker
                 }
             }
             $this->add('seo', $G, 'broken', 'Gebroken interne links', $broken ? 'bad' : 'good', $broken ? count($broken) . ' van ' . count($sample) . ' gecontroleerde links werken niet' : count($sample) . ' interne links gecontroleerd, allemaal in orde', $broken ? [
-                'Pas de links aan naar de juiste pagina of verwijder ze.',
+                'Deze links staan op ' . $this->finalUrl . ' (zie de lijst hieronder). Zoek de linktekst op de pagina' . ($this->isWp ? ', of in het menu (Weergave > Menu\'s) als het een menulink is' : '') . ', en pas de link aan of verwijder hem.',
                 'Is de pagina verhuisd? Zet dan een 301-redirect van de oude naar de nieuwe URL.',
             ] : [], 2, $broken);
         }
@@ -545,7 +821,7 @@ final class Checker
         $kb = round(strlen($this->html) / 1024);
         $this->add('seo', $G, 'htmlsize', 'HTML-grootte', $kb < 150 ? 'good' : ($kb < 400 ? 'warn' : 'bad'), "{$kb} KB (onverpakt)", $kb < 150 ? [] : ['Verminder inline CSS/JS en overbodige builder-markup; laad scripts als losse, cachebare bestanden.'], 0.5);
         $enc = $this->header('content-encoding');
-        $this->add('seo', $G, 'compression', 'Compressie (gzip/brotli)', $enc ? 'good' : 'warn', $enc ?: 'Geen compressie', $enc ? [] : ['Zet gzip of brotli aan op de server (bij Apache: mod_deflate; bij nginx: gzip on;). Veel hosts hebben hiervoor een schakelaar.'], 1);
+        $this->add('seo', $G, 'compression', 'Compressie (gzip/brotli)', $enc ? 'good' : 'warn', $enc ?: 'Geen compressie', $enc ? [] : ['Compressie maakt de HTML, CSS en JavaScript tot 70% kleiner, waardoor de site sneller laadt.', $this->isWp ? 'Waar: de meeste cacheplugins doen dit met één vinkje (WP Rocket, LiteSpeed Cache, W3 Total Cache: "Gzip/Browser cache"). Of in .htaccess in de webroot:' . "\n<IfModule mod_deflate.c>\n  AddOutputFilterByType DEFLATE text/html text/css application/javascript application/json image/svg+xml\n</IfModule>" : "Waar: in .htaccess in de webroot (Apache):\n<IfModule mod_deflate.c>\n  AddOutputFilterByType DEFLATE text/html text/css application/javascript application/json image/svg+xml\n</IfModule>\nOf vraag je host om gzip/brotli aan te zetten."], 1);
         $hv = $page['http_version'];
         $this->add('seo', $G, 'http2', 'HTTP/2 of HTTP/3', in_array($hv, ['2', '3'], true) ? 'good' : 'warn', $hv ? "HTTP/{$hv}" : 'Onbekend', in_array($hv, ['2', '3'], true) ? [] : ['Vraag je hostingpartij om HTTP/2 (of HTTP/3) aan te zetten; dit maakt laden van veel bestanden sneller.'], 0.5);
 
@@ -553,7 +829,13 @@ final class Checker
         $G = 'Crawlen en indexeren';
         if ($this->robotsTxt === null) {
             $this->add('seo', $G, 'robots', 'robots.txt', 'warn', 'Geen robots.txt gevonden', [
-                'Maak een robots.txt in de hoofdmap met minimaal:' . "\nUser-agent: *\nAllow: /\nSitemap: https://{$this->host}/sitemap.xml",
+                $this->cms([
+                    'yoast' => 'Waar: Yoast SEO > Hulpmiddelen > Bestandseditor > "Maak robots.txt-bestand aan".',
+                    'rankmath' => 'Waar: Rank Math > Algemene instellingen > "robots.txt bewerken".',
+                    'wp' => 'Waar: zet via FTP een bestand robots.txt in de webroot (public_html, naast wp-config.php).',
+                    'other' => 'Waar: zet via FTP een bestand robots.txt in de webroot van de site.',
+                ]),
+                "Inhoud:\nUser-agent: *\nAllow: /\n\nSitemap: https://{$this->host}/sitemap.xml",
             ], 1);
         } else {
             [$ok] = $this->robotsAllows('Googlebot');
@@ -589,7 +871,12 @@ final class Checker
             $this->add('seo', $G, 'sitemap', 'XML-sitemap', $st, $found[0] . ' (' . ($isIndex ? "index met {$count} sitemaps" : "{$count} URL's") . ')' . ($last ? ', laatst gewijzigd ' . date('d-m-Y', $last) : ''), $st === 'good' ? [] : $adv, 2);
         } else {
             $this->add('seo', $G, 'sitemap', 'XML-sitemap', 'bad', 'Geen XML-sitemap gevonden', [
-                $this->isWp ? 'WordPress maakt standaard /wp-sitemap.xml; Yoast/Rank Math maken /sitemap_index.xml. Controleer of die aan staat.' : 'Laat je CMS een XML-sitemap genereren of maak er een met een sitemap-generator.',
+                $this->cms([
+                    'yoast' => 'Waar: Yoast SEO > Instellingen > Site-functies > zet "XML-sitemaps" aan. De sitemap staat dan op https://' . $this->host . '/sitemap_index.xml.',
+                    'rankmath' => 'Waar: Rank Math > Dashboard > Modules > zet "Sitemap" aan. De sitemap staat dan op https://' . $this->host . '/sitemap_index.xml.',
+                    'wp' => 'WordPress maakt standaard /wp-sitemap.xml; is die er niet, dan heeft een plugin of het thema hem uitgezet. Installeer Yoast SEO of Rank Math voor een complete sitemap.',
+                    'other' => 'Laat je CMS een XML-sitemap genereren of maak er een met een sitemap-generator.',
+                ]),
                 'Voeg de regel "Sitemap: https://' . $this->host . '/sitemap.xml" toe aan robots.txt.',
                 'Meld de sitemap aan in Google Search Console en Bing Webmaster Tools.',
             ], 2);
@@ -681,12 +968,27 @@ final class Checker
         if ($l['status'] === 200 && !str_contains($lct, 'html') && trim($l['body']) !== '') {
             $hasH1 = (bool)preg_match('/^#\s+\S/m', $l['body']);
             $links = preg_match_all('/\]\((https?:[^)]+)\)/', $l['body']);
-            $this->add('geo', $G, 'llms', 'llms.txt', $hasH1 ? 'good' : 'warn', 'Aanwezig (' . strlen($l['body']) . ' bytes, ' . $links . ' links)' . ($hasH1 ? '' : ', maar zonder # titel'), $hasH1 ? [] : ['Begin llms.txt met "# Bedrijfsnaam", dan een samenvatting met ">" en daarna kopjes met links naar je belangrijkste pagina\'s.'], 1);
+            $first = array_slice(array_values(array_filter(array_map('trim', preg_split('/\r\n|\n/', $l['body'])))), 0, 4);
+            $this->add('geo', $G, 'llms', 'llms.txt', $hasH1 ? 'good' : 'warn', 'Aanwezig (' . strlen($l['body']) . ' bytes, ' . $links . ' links)' . ($hasH1 ? '' : ', maar zonder # titel'), $hasH1 ? [] : [
+                'Volgens de standaard (llmstxt.org) begint het bestand met één regel "# Naam", gevolgd door een korte samenvatting met ">". Jouw bestand begint nu met: "' . ($first[0] ?? '') . '".',
+                "Maak de eerste regels zo:\n# {$this->siteName}\n> Eén of twee zinnen: wat jullie doen, voor wie en waar.",
+                $this->cms([
+                    'yoast' => 'Waar: wordt het bestand door Yoast gemaakt (Yoast SEO > Instellingen > Site-functies > llms.txt)? Dan bepaalt Yoast de opbouw; zet anders een eigen bestand llms.txt via FTP in de webroot (public_html) en zet de Yoast-functie uit.',
+                    'rankmath' => 'Waar: wordt het bestand door Rank Math gemaakt (Rank Math > Algemene instellingen > llms.txt)? Pas het daar aan; anders staat het als bestand in de webroot (public_html), te bewerken via FTP.',
+                    'wp' => 'Waar: het bestand llms.txt staat in de webroot (public_html) of wordt door een plugin gemaakt; bewerk het via FTP of in de instellingen van die plugin.',
+                    'other' => 'Waar: het bestand llms.txt in de webroot van de site; bewerk het via FTP of bestandsbeheer.',
+                ]),
+            ], 1, $first);
         } else {
             $this->add('geo', $G, 'llms', 'llms.txt', 'warn', 'Geen /llms.txt', [
                 'Maak een bestand /llms.txt (Markdown) in de hoofdmap. Het is een nog niet officiële, maar groeiende standaard die AI-tools een samenvatting en een kaart van je site geeft.',
-                "Opbouw:\n# Bedrijfsnaam\n> Eén of twee zinnen: wat doe je, voor wie, waar.\n\n## Diensten\n- [Dienst A](https://{$this->host}/dienst-a): korte omschrijving\n\n## Contact\n- [Contact](https://{$this->host}/contact): adres, telefoon, openingstijden",
-                $this->isWp ? 'In WordPress kan dit met een plugin (bijv. "Website LLMs.txt") of door het bestand via FTP in de hoofdmap te zetten.' : 'Upload het bestand via FTP of je hostingpaneel naar de hoofdmap.',
+                "Opbouw:\n# {$this->siteName}\n> Eén of twee zinnen: wat doe je, voor wie, waar.\n\n## Diensten\n- [Dienst A](https://{$this->host}/dienst-a): korte omschrijving\n\n## Contact\n- [Contact](https://{$this->host}/contact): adres, telefoon, openingstijden",
+                $this->cms([
+                    'yoast' => 'Waar: Yoast SEO kan dit automatisch: Yoast SEO > Instellingen > Site-functies > zet "llms.txt" aan. Of upload een eigen bestand via FTP naar de webroot (public_html).',
+                    'rankmath' => 'Waar: Rank Math kan dit automatisch: Rank Math > Dashboard > Modules > zet "LLMS Txt" aan en stel het in bij Algemene instellingen. Of upload een eigen bestand via FTP naar de webroot (public_html).',
+                    'wp' => 'Waar: upload het bestand llms.txt via FTP of bestandsbeheer naar de webroot (public_html, dezelfde map als wp-config.php), of gebruik de plugin "Website LLMs.txt".',
+                    'other' => 'Waar: upload het bestand llms.txt via FTP of bestandsbeheer naar de webroot van de site, zodat het op https://' . $this->host . '/llms.txt staat.',
+                ]),
             ], 1);
         }
 
@@ -708,8 +1010,14 @@ final class Checker
         $this->meta['schema_types'] = array_values($types);
         if (!$types && !$micro) {
             $this->add('geo', $G, 'schema', 'Schema.org (JSON-LD)', 'bad', 'Geen gestructureerde data gevonden', [
-                'Voeg JSON-LD toe met minimaal Organization of LocalBusiness (naam, logo, adres, telefoon, openingstijden, sameAs-links naar social media) en WebSite.',
-                $this->isWp ? 'Yoast SEO / Rank Math voegen Organization en WebSite toe na het invullen van de "Organisatie"-gegevens; voor LocalBusiness is Yoast Local SEO of Rank Math Local nodig.' : 'Gebruik een schema-generator (bijv. technicalseo.com/tools/schema-markup-generator) en plak de code in de <head>.',
+                'Gestructureerde data vertelt zoekmachines en AI-assistenten in machinetaal wie je bent: naam, logo, adres, telefoon en social media.',
+                $this->cms([
+                    'wp' => 'Waar: installeer Yoast SEO of Rank Math (gratis); die maken dit automatisch aan zodra je de organisatiegegevens invult.',
+                    'yoast' => 'Waar: Yoast SEO > Instellingen > Site-weergave: kies "Organisatie" en vul naam en logo in.',
+                    'rankmath' => 'Waar: Rank Math > Titels & Meta > Lokale SEO: vul de bedrijfsgegevens in.',
+                    'other' => 'Waar: plak onderstaand blok in de <head> van je template.',
+                ]),
+                $this->orgSnippet(['name', 'url', 'logo', 'telephone', 'email', 'address', 'sameAs']),
                 'Test het resultaat met https://search.google.com/test/rich-results en https://validator.schema.org.',
             ], 3);
         } else {
@@ -718,8 +1026,8 @@ final class Checker
         $bizTypes = array_filter($types, fn($t) => preg_match('/Organization|LocalBusiness|Store|Shop|Service|Corporation|Restaurant|Dentist|Attorney|Electrician|Plumber|ProfessionalService|AutoRepair|HomeAndConstruction|Person/i', $t));
         if (!$bizTypes) {
             $this->add('geo', $G, 'org', 'Bedrijfsgegevens (Organization/LocalBusiness)', 'warn', 'Geen Organization- of LocalBusiness-schema', [
-                'Beschrijf je bedrijf in JSON-LD: @type LocalBusiness (of specifieker, bijv. ElectronicsStore), name, url, logo, telephone, email, address, geo, openingHoursSpecification, sameAs.',
-                'AI-assistenten gebruiken dit om feiten (adres, telefoon, openingstijden) correct te noemen.',
+                'AI-assistenten en Google gebruiken dit om feiten als adres, telefoon en openingstijden correct te noemen.',
+                ...$this->orgWhere(['name', 'url', 'logo', 'telephone', 'email', 'address', 'sameAs']),
             ], 2);
         } else {
             $missing = [];
@@ -728,13 +1036,19 @@ final class Checker
                     $missing[] = $f;
                 }
             }
-            $this->add('geo', $G, 'org', 'Bedrijfsgegevens (Organization/LocalBusiness)', count($missing) > 2 ? 'warn' : 'good', implode(', ', $bizTypes) . ($missing ? '; ontbreekt: ' . implode(', ', $missing) : '; volledig'), $missing ? ['Vul in het Organization/LocalBusiness-schema aan: ' . implode(', ', $missing) . '.'] : [], 2);
+            $this->add('geo', $G, 'org', 'Bedrijfsgegevens (Organization/LocalBusiness)', count($missing) > 2 ? 'warn' : 'good', implode(', ', $bizTypes) . ($missing ? '; ontbreekt: ' . implode(', ', $missing) : '; volledig'), $missing ? array_merge(['Het schema (de verborgen bedrijfsgegevens voor Google en AI) mist: ' . implode(', ', array_map(fn($f) => self::FIELD_NL[$f] ?? $f, $missing)) . '.'], $this->orgWhere($missing)) : [], 2);
         }
         $hasFaq = (bool)array_filter($types, fn($t) => in_array($t, ['FAQPage', 'QAPage', 'HowTo'], true));
         $questions = $this->xp ? count(array_filter($this->q('//h2|//h3|//summary|//dt'), fn($n) => str_ends_with($this->text($n), '?'))) : 0;
         $this->add('geo', $G, 'faq', 'Vraag-en-antwoord-content', ($hasFaq || $questions >= 3) ? 'good' : 'warn', ($hasFaq ? 'FAQ-schema aanwezig. ' : '') . "{$questions} koppen geformuleerd als vraag", ($hasFaq || $questions >= 3) ? [] : [
-            'AI-antwoorden citeren graag pagina\'s die concrete vragen beantwoorden. Voeg een FAQ-blok toe met echte klantvragen als H2/H3 en een kort, feitelijk antwoord direct eronder.',
-            'Markeer het blok met FAQPage-schema.',
+            'AI-antwoorden citeren graag pagina\'s die concrete vragen beantwoorden. Zet op de homepage (of een aparte FAQ-pagina) 4 tot 8 echte klantvragen, elk als kop met een kort, feitelijk antwoord van 2 tot 4 zinnen eronder.',
+            'Goede vragen komen uit e-mails en telefoontjes van klanten, bijv. "Wat kost het?", "Hoe snel kan het?", "Werken jullie ook in [regio]?", "Wat heb ik nodig om te beginnen?".',
+            $this->cms([
+                'yoast' => 'Waar: ' . $this->editHome(false) . ' Voeg het blok "Yoast FAQ" toe (zoek op "FAQ" in de blokken); dat maakt automatisch FAQPage-schema aan.' . ($this->builder === 'Elementor' ? ' Let op: dat blok werkt niet binnen Elementor. Maak de FAQ dan op een aparte pagina in de blokeditor en link ernaar vanaf de homepage.' : ''),
+                'rankmath' => 'Waar: ' . $this->editHome(false) . ' Voeg het blok "FAQ by Rank Math" toe; dat maakt automatisch FAQPage-schema aan.' . ($this->builder === 'Elementor' ? ' In Elementor: gebruik de Rank Math FAQ-widget of een Accordion-widget.' : ''),
+                'wp' => 'Waar: ' . $this->editHome() . ' Voeg een FAQ- of accordion-blok toe; met Yoast SEO of Rank Math krijg je er automatisch FAQPage-schema bij.',
+                'other' => 'Waar: voeg een FAQ-sectie toe aan de homepage en markeer die met FAQPage-schema (JSON-LD) in de <head>.',
+            ]),
         ], 1);
         $hasBreadcrumb = in_array('BreadcrumbList', $types, true);
         $this->add('geo', $G, 'website', 'WebSite-schema', in_array('WebSite', $types, true) ? 'good' : 'info', in_array('WebSite', $types, true) ? 'Aanwezig' : 'Niet aanwezig', in_array('WebSite', $types, true) ? [] : ['Voeg WebSite-schema toe met name en url; dit helpt zoekmachines je merknaam te herkennen.'], 0);
@@ -871,39 +1185,40 @@ final class Checker
         if ($hsts) {
             preg_match('/max-age=(\d+)/i', $hsts, $m);
             $age = (int)($m[1] ?? 0);
-            $this->add('sec', $G, 'hsts', 'Strict-Transport-Security (HSTS)', $age >= 15552000 ? 'good' : 'warn', $hsts, $age >= 15552000 ? [] : ['Verhoog max-age naar minimaal 31536000 (1 jaar).'], 2);
+            $this->add('sec', $G, 'hsts', 'Strict-Transport-Security (HSTS)', $age >= 15552000 ? 'good' : 'warn', $hsts, $age >= 15552000 ? [] : ["max-age is nu {$age} seconden (" . round($age / 86400) . ' dagen). Verhoog naar 31536000 (1 jaar).', $this->headerHow('Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"', 'add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;')], 2);
         } else {
             $this->add('sec', $G, 'hsts', 'Strict-Transport-Security (HSTS)', 'bad', 'Ontbreekt', [
-                'Dwingt browsers om altijd HTTPS te gebruiken. Begin voorzichtig en verhoog daarna:',
-                "Apache (.htaccess):\nHeader always set Strict-Transport-Security \"max-age=31536000; includeSubDomains\"",
-                "nginx:\nadd_header Strict-Transport-Security \"max-age=31536000; includeSubDomains\" always;",
-                'Gebruik je Cloudflare? Zet HSTS aan onder SSL/TLS > Edge Certificates.',
+                'Dit dwingt browsers om de site altijd via HTTPS te openen, ook als iemand http:// typt. Controleer eerst of alle subdomeinen HTTPS hebben; laat anders "; includeSubDomains" weg.',
+                $this->headerHow('Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"', 'add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;'),
+                $this->isWp ? 'Liever via WordPress? De plugin "Headers Security Advanced & HSTS WP" zet dit en de andere security headers met een paar vinkjes.' : '',
+                'Controleer daarna met https://securityheaders.com/?q=' . rawurlencode($this->finalUrl),
             ], 2);
         }
         $csp = $this->header('content-security-policy');
         if ($csp) {
             $weak = str_contains($csp, "'unsafe-inline'") && str_contains($csp, 'script-src') || str_contains($csp, "'unsafe-eval'");
-            $this->add('sec', $G, 'csp', 'Content-Security-Policy', $weak ? 'warn' : 'good', mb_substr($csp, 0, 200) . (mb_strlen($csp) > 200 ? '...' : ''), $weak ? ['De CSP staat unsafe-inline/unsafe-eval toe voor scripts; vervang die waar mogelijk door nonces of hashes.'] : [], 2);
+            $this->add('sec', $G, 'csp', 'Content-Security-Policy', $weak ? 'warn' : 'good', mb_substr($csp, 0, 200) . (mb_strlen($csp) > 200 ? '...' : ''), $weak ? $this->cspWeakAdvice($csp) : [], 2, $weak ? $this->cspDirectives($csp) : null);
         } else {
             $this->add('sec', $G, 'csp', 'Content-Security-Policy', 'bad', 'Ontbreekt', [
                 'Een CSP beperkt waar scripts vandaan mogen komen en verkleint de impact van XSS.',
-                'Start in rapportagemodus zodat er niets breekt:' . "\nHeader always set Content-Security-Policy-Report-Only \"default-src 'self'; script-src 'self' 'unsafe-inline' https:; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: https:; frame-ancestors 'self'; upgrade-insecure-requests\"",
-                'Bekijk een week de console/rapportages, voeg benodigde domeinen (Google Analytics, fonts, chat-widgets) toe en zet hem daarna om naar Content-Security-Policy.',
-                $this->isWp ? 'In WordPress kan dit ook met de plugin "Headers Security Advanced & HSTS WP".' : '',
+                'Begin in rapportagemodus: dan blokkeert de browser nog niets, maar meldt hij in de console (F12) wat er geblokkeerd zou worden. Op basis van de externe scripts op je homepage is dit een startpunt:',
+                $this->headerHow('Header always set Content-Security-Policy-Report-Only "' . $this->cspProposal() . '"', 'add_header Content-Security-Policy-Report-Only "' . $this->cspProposal() . '" always;'),
+                'Klik daarna een paar dagen door de site met de console open (F12 > Console). Zie je "Refused to load ... because it violates the Content Security Policy", voeg dat domein dan toe aan de juiste regel (script-src, img-src, frame-src).',
+                'Geen meldingen meer? Vervang dan Content-Security-Policy-Report-Only door Content-Security-Policy.',
             ], 2);
         }
         $xfo = $this->header('x-frame-options');
         $fa = $csp && str_contains($csp, 'frame-ancestors');
         $this->add('sec', $G, 'xfo', 'Clickjacking-bescherming', ($xfo || $fa) ? 'good' : 'bad', $xfo ? "X-Frame-Options: {$xfo}" : ($fa ? 'Via CSP frame-ancestors' : 'Ontbreekt'), ($xfo || $fa) ? [] : [
-            "Voeg toe (Apache):\nHeader always set X-Frame-Options \"SAMEORIGIN\"",
-            "nginx:\nadd_header X-Frame-Options \"SAMEORIGIN\" always;",
+            'Voorkomt dat een andere site jouw site onzichtbaar in een frame laadt om bezoekers ongemerkt te laten klikken (clickjacking).',
+            $this->headerHow('Header always set X-Frame-Options "SAMEORIGIN"', 'add_header X-Frame-Options "SAMEORIGIN" always;'),
         ], 1.5);
         $xcto = $this->header('x-content-type-options');
-        $this->add('sec', $G, 'xcto', 'X-Content-Type-Options', $xcto && stripos($xcto, 'nosniff') !== false ? 'good' : 'bad', $xcto ?: 'Ontbreekt', $xcto ? [] : ["Voeg toe:\nHeader always set X-Content-Type-Options \"nosniff\""], 1);
+        $this->add('sec', $G, 'xcto', 'X-Content-Type-Options', $xcto && stripos($xcto, 'nosniff') !== false ? 'good' : 'bad', $xcto ?: 'Ontbreekt', $xcto ? [] : ['Voorkomt dat de browser bestanden als iets anders uitvoert dan ze zijn (bijv. een geüploade afbeelding als script).', $this->headerHow('Header always set X-Content-Type-Options "nosniff"', 'add_header X-Content-Type-Options "nosniff" always;')], 1);
         $rp = $this->header('referrer-policy');
-        $this->add('sec', $G, 'referrer', 'Referrer-Policy', $rp ? 'good' : 'warn', $rp ?: 'Ontbreekt', $rp ? [] : ["Voeg toe:\nHeader always set Referrer-Policy \"strict-origin-when-cross-origin\""], 1);
+        $this->add('sec', $G, 'referrer', 'Referrer-Policy', $rp ? 'good' : 'warn', $rp ?: 'Ontbreekt', $rp ? [] : ['Bepaalt hoeveel van de URL andere sites te zien krijgen als een bezoeker doorklikt. Met deze instelling zien ze alleen je domein.', $this->headerHow('Header always set Referrer-Policy "strict-origin-when-cross-origin"', 'add_header Referrer-Policy "strict-origin-when-cross-origin" always;')], 1);
         $pp = $this->header('permissions-policy');
-        $this->add('sec', $G, 'permissions', 'Permissions-Policy', $pp ? 'good' : 'warn', $pp ? mb_substr($pp, 0, 150) : 'Ontbreekt', $pp ? [] : ["Voeg toe (pas aan als je deze functies wel gebruikt):\nHeader always set Permissions-Policy \"camera=(), microphone=(), geolocation=()\""], 0.5);
+        $this->add('sec', $G, 'permissions', 'Permissions-Policy', $pp ? 'good' : 'warn', $pp ? mb_substr($pp, 0, 150) : 'Ontbreekt', $pp ? [] : ['Schakelt browserfuncties uit die je site niet gebruikt (camera, microfoon, locatie), zodat ook een gehackt script ze niet kan aanroepen. Gebruik je een van deze functies wel, laat die dan weg.', $this->headerHow('Header always set Permissions-Policy "camera=(), microphone=(), geolocation=()"', 'add_header Permissions-Policy "camera=(), microphone=(), geolocation=()" always;')], 0.5);
 
         // Info disclosure
         $G = 'Informatielekken';
@@ -922,8 +1237,9 @@ final class Checker
         }
         $this->add('sec', $G, 'versions', 'Softwareversies verborgen', $leaks ? 'warn' : 'good', $leaks ? implode('; ', $leaks) : 'Geen versienummers in headers', $leaks ? [
             'Verberg versienummers: aanvallers zoeken gericht op kwetsbare versies.',
-            'PHP: zet expose_php = Off (php.ini of hostingpaneel). Apache: ServerTokens Prod en ServerSignature Off. nginx: server_tokens off;',
-            $this->isWp ? 'WordPress: verwijder de generator-tag (bijv. via een security-plugin of remove_action(\'wp_head\', \'wp_generator\');).' : '',
+            preg_grep('/x-powered-by/i', $leaks) ? 'X-Powered-By (PHP-versie): zet "expose_php" uit. Waar: in je hostingpaneel bij PHP-instellingen (DirectAdmin: "PHP-instellingen"/"Select PHP version > Options", Plesk: "PHP Settings"), of in een bestand .user.ini in de webroot (public_html) met de regel:' . "\nexpose_php = Off" : '',
+            preg_grep('/^server:/i', $leaks) ? 'Server-header: dit regelt de webserver; op gedeelde hosting kun je dit meestal niet zelf. Vraag je host om "ServerTokens Prod" (Apache) of "server_tokens off" (nginx).' : '',
+            preg_grep('/generator/i', $leaks) ? 'Generator-tag: ' . ($this->isWp ? 'voeg met de plugin WPCode (Code Snippets > + Snippet toevoegen > PHP) deze regel toe:' . "\nremove_action('wp_head', 'wp_generator');" : 'verwijder de <meta name="generator"> uit het template.') : '',
         ] : [], 1);
 
         // Cookies
@@ -946,15 +1262,16 @@ final class Checker
                     $bad[] = "{$name}: mist " . implode(', ', $miss);
                 }
             }
-            $this->add('sec', $G, 'cookies', 'Cookie-vlaggen', $bad ? 'warn' : 'good', count($cookies) . ' cookie(s) gezet' . ($bad ? ', ' . count($bad) . ' zonder alle vlaggen' : ', allemaal veilig'), $bad ? ['Zet cookies met Secure; HttpOnly; SameSite=Lax. In PHP: session.cookie_secure=1, session.cookie_httponly=1, session.cookie_samesite=Lax.'] : [], 1, $bad);
+            $this->add('sec', $G, 'cookies', 'Cookie-vlaggen', $bad ? 'warn' : 'good', count($cookies) . ' cookie(s) gezet' . ($bad ? ', ' . count($bad) . ' zonder alle vlaggen' : ', allemaal veilig'), $bad ? $this->cookieAdvice($bad) : [], 1, $bad);
         }
 
         // security.txt
         $st = Http::request($this->origin . '/.well-known/security.txt', 'GET', 10, 50_000);
         $ok = $st['status'] === 200 && stripos($st['body'], 'contact:') !== false;
         $this->add('sec', $G, 'securitytxt', 'security.txt', $ok ? 'good' : 'warn', $ok ? 'Aanwezig' : 'Geen /.well-known/security.txt', $ok ? [] : [
-            'Maak /.well-known/security.txt zodat onderzoekers kwetsbaarheden kunnen melden:' . "\nContact: mailto:security@{$this->host}\nExpires: " . date('Y', strtotime('+1 year')) . "-12-31T23:00:00.000Z\nPreferred-Languages: nl, en",
-            'Genereer hem eventueel met https://securitytxt.org.',
+            'Een klein tekstbestand dat vertelt waar iemand een beveiligingslek kan melden. Zonder dit bestand weten goedwillende onderzoekers niet bij wie ze terechtkunnen.',
+            'Waar: maak via FTP of het bestandsbeheer van je hosting in de webroot (public_html) een map ".well-known" (met punt) als die er nog niet is, en zet daarin een bestand "security.txt" met:' . "\nContact: mailto:" . ($this->email ?: "security@{$this->host}") . "\nExpires: " . date('Y', strtotime('+1 year')) . "-12-31T23:00:00.000Z\nPreferred-Languages: nl, en\nCanonical: https://{$this->host}/.well-known/security.txt",
+            'Controleer daarna of https://' . $this->host . '/.well-known/security.txt opent. Zet een herinnering om de Expires-datum elk jaar te verlengen.',
         ], 0.5);
 
         // Gevoelige bestanden

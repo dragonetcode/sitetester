@@ -68,3 +68,5 @@ code{font-size:.92em;background:light-dark(#f0ecf2,#2a1f30);padding:1px 5px;bord
 .delta{font-size:13px;font-weight:600;margin-left:6px}
 @media(max-width:600px){.brand{font-size:38px}.rhead h2{font-size:30px}.hrow{grid-template-columns:minmax(0,1fr) repeat(3,44px)}.hrow .x{display:none}.item .body{padding-left:16px}}
 @media print{.top,#history,#sleutel,.nav,.actions{display:none}body{background:#fff;color:#000}.item{break-inside:avoid}details>*{display:block}.panel{display:block!important}}
+.code{position:relative}.code .cp{position:absolute;top:6px;right:6px;padding:4px 10px;min-height:0;font-size:12px;background:var(--card)}
+@media print{.cp{display:none}}
