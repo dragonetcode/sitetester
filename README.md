@@ -13,7 +13,7 @@ Vereist PHP 8.1+ met de extensies curl, dom, openssl en mbstring (standaard in H
 
 ## Online (sitetester.dragonet.nl)
 
-Elke push naar `main` wordt via GitHub Actions (`.github/workflows/deploy.yml`) met rsync over SSH naar de server gezet.
+Elke push (of merge) naar `master` wordt via GitHub Actions (`.github/workflows/deploy.yml`) met rsync over SSH naar de server gezet.
 De webroot van het domein moet naar de map `public/` wijzen; `src/`, `storage/` en `config.php` staan daardoor buiten bereik van bezoekers.
 
 Benodigde GitHub-secrets (Settings > Secrets and variables > Actions):
