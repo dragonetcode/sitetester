@@ -1,7 +1,7 @@
 <?php require __DIR__ . '/../src/bootstrap.php';
 if (!st_authed()): ?>
 <!DOCTYPE html>
-<html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Sitetester</title><link rel="stylesheet" href="app.css?v=1"></head>
+<html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Sitetester</title><link rel="stylesheet" href="app.css?v=<?= filemtime(__DIR__ . '/app.css') ?>"></head>
 <body><header class="top"><div class="wrap"><span class="brand">Sitetester</span><p class="sub">Log in om verder te gaan.</p>
 <form method="post"><label for="pw" class="sr">Wachtwoord</label><input id="pw" name="st_password" type="password" placeholder="Wachtwoord" autofocus required><button type="submit">Inloggen</button></form>
 <?php if (isset($_POST['st_password'])): ?><p class="note">Onjuist wachtwoord.</p><?php endif; ?></div></header></body></html>
@@ -16,7 +16,7 @@ $hasKey = (bool)(st_config()['pagespeed_key'] ?? ''); ?>
 <title>Sitetester</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;500;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=1">
+<link rel="stylesheet" href="app.css?v=<?= filemtime(__DIR__ . '/app.css') ?>">
 </head>
 <body>
 <header class="top">
@@ -44,6 +44,7 @@ $hasKey = (bool)(st_config()['pagespeed_key'] ?? ''); ?>
     <h2>Eerdere rapporten</h2>
     <div id="hist" class="hist"><p class="muted">Nog geen rapporten.</p></div>
   </section>
+  <?php if (!$hasKey): ?>
   <section id="sleutel" class="help">
     <h2>Gratis PageSpeed API-sleutel instellen</h2>
     <ol>
@@ -53,7 +54,8 @@ $hasKey = (bool)(st_config()['pagespeed_key'] ?? ''); ?>
       <li>Ververs deze pagina. Je kunt zo’n 25.000 controles per dag doen, gratis.</li>
     </ol>
   </section>
+  <?php endif; ?>
 </main>
-<script src="app.js?v=2"></script>
+<script src="app.js?v=<?= filemtime(__DIR__ . '/app.js') ?>"></script>
 </body>
 </html>
