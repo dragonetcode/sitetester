@@ -93,7 +93,7 @@ function render() {
   $('#report').innerHTML = `
     <div class="rhead"><div><h2>${esc(m.host)}</h2>
       <div class="facts"><span>${d.toLocaleString('nl-NL', {dateStyle: 'long', timeStyle: 'short'})}</span><span>Status ${esc(m.status)}</span>${m.cms ? `<span>${esc(m.cms)}</span>` : ''}<span>Reactietijd ${Math.round(m.ttfb * 1000)} ms</span>${m.words != null ? `<span>${m.words} woorden</span>` : ''}${p ? `<span>Vergeleken met ${new Date(p.date).toLocaleDateString('nl-NL')}</span>` : ''}</div></div>
-      <div class="actions"><button class="ghost" id="copy">Kopieer als tekst</button><button class="ghost" id="print">Print / PDF</button><button class="ghost" id="rescan">Opnieuw controleren</button></div></div>
+      <div class="actions"><button class="ghost" id="copy">Kopieer als tekst</button><button class="ghost" id="print">Print / PDF</button><button id="rescan">Opnieuw controleren</button></div></div>
     ${m.error ? `<div class="err">${esc(m.error)}</div>` : ''}
     <div class="scores">
       ${tile('SEO on-page', s.seo, counts('seo'), '#seo', p?.scores?.seo)}
@@ -180,14 +180,16 @@ async function loadList() {
   try {
     const j = await api({action: 'list'});
     list = j.reports;
-    $('#hist').innerHTML = list.length ? `<div class="hrow hhead"><span>Website</span><span class="c">SEO</span><span class="c x">LH mob.</span><span class="c x">LH desk.</span><span class="c">GEO</span><span class="c">Sec.</span></div>` +
-      list.map(r => `<a class="hrow" href="?id=${encodeURIComponent(r.id)}"><span><b>${esc(r.host)}</b><br><span class="muted">${new Date(r.date).toLocaleString('nl-NL', {dateStyle: 'medium', timeStyle: 'short'})}</span></span>
-      ${[['seo', r.scores.seo], ['x', r.lh.mobile], ['x', r.lh.desktop], ['geo', r.scores.geo], ['sec', r.scores.sec]].map(([k, n]) => `<span class="c ${cls(n)} ${k === 'x' ? 'x' : ''}">${n ?? '–'}</span>`).join('')}</a>`).join('')
+    $('#hist').innerHTML = list.length ? `<div class="hrow hhead"><span>Website</span><span class="c">SEO</span><span class="c x">LH mob.</span><span class="c x">LH desk.</span><span class="c">GEO</span><span class="c">Sec.</span><span></span></div>` +
+      list.map(r => `<div class="hrow"><span><a href="?id=${encodeURIComponent(r.id)}"><b>${esc(r.host)}</b></a><br><span class="muted">${new Date(r.date).toLocaleString('nl-NL', {dateStyle: 'medium', timeStyle: 'short'})}</span></span>
+      ${[['seo', r.scores.seo], ['x', r.lh.mobile], ['x', r.lh.desktop], ['geo', r.scores.geo], ['sec', r.scores.sec]].map(([k, n]) => `<span class="c ${cls(n)} ${k === 'x' ? 'x' : ''}">${n ?? '–'}</span>`).join('')}<button type="button" class="ghost again" data-url="${esc(r.host)}" title="Opnieuw controleren">Opnieuw</button></div>`).join('')
       : '<p class="muted">Nog geen rapporten.</p>';
   } catch (e) { /* lijst is niet kritisch */ }
 }
 
 document.addEventListener('click', e => {
+  const a = e.target.closest('.again');
+  if (a) { window.scrollTo({top: 0, behavior: 'smooth'}); scan(a.dataset.url); return; }
   const b = e.target.closest('.cp');
   if (!b) return;
   navigator.clipboard.writeText(b.previousElementSibling.textContent).then(() => { b.textContent = 'Gekopieerd'; setTimeout(() => b.textContent = 'Kopieer', 1500); });
