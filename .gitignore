@@ -3,3 +3,6 @@
 !/storage/reports/README.txt
 .idea/
 .DS_Store
+# lokale symlink public -> public_html (voor Herd/Valet)
+/public
+/_public_oud/
