@@ -13,18 +13,18 @@ Vereist PHP 8.1+ met de extensies curl, dom, openssl en mbstring (standaard in H
 
 ## Online (sitetester.dragonet.nl)
 
-Elke push (of merge) naar `master` wordt via GitHub Actions (`.github/workflows/deploy.yml`) met rsync over SSH naar de server gezet.
-De webroot van het domein moet naar de map `public/` wijzen; `src/`, `storage/` en `config.php` staan daardoor buiten bereik van bezoekers.
+Elke push (of merge) naar `master` wordt via GitHub Actions (`.github/workflows/deploy.yml`) met FTP (lftp, TLS als de server dat ondersteunt) naar de server gezet.
+Laat de webroot van het domein bij voorkeur naar de map `public/` wijzen. Kan dat niet, dan schermen `src/.htaccess` en `storage/.htaccess` die mappen af (alleen op Apache/LiteSpeed).
 
 Benodigde GitHub-secrets (Settings > Secrets and variables > Actions):
 
 | Secret | Inhoud |
 |---|---|
-| `DEPLOY_HOST` | SSH-host van de server |
-| `DEPLOY_USER` | SSH-gebruiker |
-| `DEPLOY_PORT` | SSH-poort (optioneel, standaard 22) |
-| `DEPLOY_KEY` | private SSH-sleutel (de publieke sleutel staat in `~/.ssh/authorized_keys` op de server) |
-| `DEPLOY_PATH` | map op de server, bijv. `/home/user/domains/sitetester.dragonet.nl` |
+| `FTP_HOST` | FTP-server, bijv. `ftp.dragonet.nl` |
+| `FTP_USER` | FTP-gebruiker |
+| `FTP_PASSWORD` | FTP-wachtwoord |
+| `FTP_PORT` | poort (optioneel, standaard 21) |
+| `FTP_PATH` | map op de server waar de app komt, bijv. `/domains/sitetester.dragonet.nl` |
 | `SITETESTER_PASSWORD` | wachtwoord voor de tool (verplicht online) |
 | `PAGESPEED_KEY` | gratis Google PageSpeed API-sleutel (optioneel, maar aanbevolen) |
 

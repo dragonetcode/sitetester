@@ -24,26 +24,26 @@ jobs:
           if [ -z "$SITETESTER_PASSWORD" ]; then echo "::error::Secret SITETESTER_PASSWORD ontbreekt; zonder wachtwoord staat de tool open voor iedereen."; exit 1; fi
           php -r 'file_put_contents("config.php", "<?php\nreturn " . var_export(["pagespeed_key" => getenv("PAGESPEED_KEY") ?: "", "password" => getenv("SITETESTER_PASSWORD")], true) . ";\n");'
 
-      - name: SSH-sleutel instellen
-        env:
-          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
-        run: |
-          mkdir -p ~/.ssh && chmod 700 ~/.ssh
-          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
-          ssh-keyscan -p "$DEPLOY_PORT" "$DEPLOY_HOST" >> ~/.ssh/known_hosts
+      - name: lftp installeren
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp
 
-      - name: Bestanden uploaden (rsync)
+      - name: Uploaden via FTP (met TLS als de server dat ondersteunt)
         env:
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
-          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
-          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          FTP_HOST: ${{ secrets.FTP_HOST }}
+          FTP_USER: ${{ secrets.FTP_USER }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          FTP_PORT: ${{ secrets.FTP_PORT || '21' }}
+          FTP_PATH: ${{ secrets.FTP_PATH }}
         run: |
-          rsync -az --delete \
-            --exclude '.git/' --exclude '.github/' --exclude '.idea/' --exclude '.DS_Store' \
-            --exclude 'storage/reports/' \
-            -e "ssh -i ~/.ssh/id_deploy -p $DEPLOY_PORT" \
-            ./ "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/"
-          ssh -i ~/.ssh/id_deploy -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_PATH/storage/reports' && chmod 600 '$DEPLOY_PATH/config.php'"
+          lftp -p "$FTP_PORT" -u "$FTP_USER,$FTP_PASSWORD" "$FTP_HOST" <<LFTP
+          set ftp:ssl-allow true
+          set ftp:passive-mode true
+          set net:max-retries 3
+          set net:timeout 30
+          mkdir -p -f "$FTP_PATH/storage/reports"
+          mirror --reverse --delete --verbose --parallel=4 \
+            --exclude-glob .git* --exclude ^\.git/ --exclude ^\.github/ --exclude ^\.idea/ --exclude-glob .DS_Store \
+            --exclude ^storage/reports/ \
+            ./ "$FTP_PATH"
+          bye
+          LFTP
