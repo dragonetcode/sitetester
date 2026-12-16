@@ -8,6 +8,18 @@ use SiteTester\Store;
 $authed = st_authed();
 $asset = fn(string $f) => $f . '?v=' . filemtime(__DIR__ . '/' . $f);
 
+function icon(string $name): string
+{
+    $p = [
+        'plus' => '<path d="M12 5v14M5 12h14"/>',
+        'edit' => '<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>',
+        'trash' => '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/>',
+        'eye' => '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+        'refresh' => '<path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/>',
+    ][$name] ?? '';
+    return '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . $p . '</svg>';
+}
+
 function head_html(string $title, callable $asset): void
 { ?>
 <!DOCTYPE html>
@@ -47,7 +59,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['do'])) {
             case 'save_group':
                 $id = Store::saveGroup(($_POST['id'] ?? '') !== '' ? (int)$_POST['id'] : null, (string)$_POST['title'], (string)$_POST['url']);
                 $_SESSION['flash'] = 'Opgeslagen.';
-                header('Location: ?page=groep&id=' . $id);
+                header('Location: ' . (($_POST['id'] ?? '') === '' ? '?page=overzicht' : '?page=groep&id=' . $id));
                 exit;
             case 'delete_group':
                 Store::deleteGroup((int)$_POST['id']);
@@ -79,7 +91,7 @@ head_html($titles[$page] ?? 'Sitetester', $asset);
 
 $score = function ($n): string {
     $c = $n === null ? 'info' : ($n >= 90 ? 'good' : ($n >= 50 ? 'warn' : 'bad'));
-    return '<span class="c ' . $c . '">' . ($n ?? '–') . '</span>';
+    return '<span class="sc ' . $c . '">' . ($n ?? '–') . '</span>';
 };
 $date = fn($d) => $d ? date('d-m-Y H:i', strtotime($d)) : '';
 ?>
@@ -113,86 +125,87 @@ $date = fn($d) => $d ? date('d-m-Y H:i', strtotime($d)) : '';
 </main>
 <script src="<?= $asset('app.js') ?>"></script>
 
-<?php elseif ($page === 'overzicht'): $groups = Store::groups(); ?>
+<?php elseif ($page === 'overzicht'): $groups = Store::groups(); $adding = isset($_GET['nieuw']) || $error; ?>
 <main class="wrap page">
   <?php if ($flash): ?><p class="flash"><?= e($flash) ?></p><?php endif; ?>
   <?php if ($error): ?><p class="err"><?= e($error) ?></p><?php endif; ?>
-  <h1>Overzicht</h1>
-  <nav class="nav"><a href="#per-website">Laatste rapport per website</a><a href="#laatste">Laatste rapporten</a><a href="#nieuw">Website toevoegen</a></nav>
-  <h2 id="per-website">Laatste rapport per website</h2>
-  <p class="muted">Elke website heeft een eigen naam die je zelf kiest. Rapporten worden per website bewaard (nu de laatste <?= Store::keep() ?>, aan te passen bij <a href="?page=instellingen">Instellingen</a>).</p>
-  <div class="hist">
-    <?php if ($groups): ?>
-    <div class="hrow grow hhead"><span>Website</span><span class="c">SEO</span><span class="c x">LH mob.</span><span class="c x">LH desk.</span><span class="c">GEO</span><span class="c">Sec.</span><span></span></div>
-    <?php foreach ($groups as $g): $l = $g['last']; ?>
-    <div class="hrow grow">
-      <span><a href="?page=groep&amp;id=<?= (int)$g['id'] ?>"><b><?= e($g['title']) ?></b></a><br><span class="muted"><?= e($g['host']) ?> · <?= (int)$g['reports'] ?> rapport(en)<?= $l ? ' · laatste ' . e($date($l['date'])) : '' ?></span></span>
-      <?= $score($l['scores']['seo'] ?? null) ?><span class="x"><?= $score($l['lh']['mobile'] ?? null) ?></span><span class="x"><?= $score($l['lh']['desktop'] ?? null) ?></span><?= $score($l['scores']['geo'] ?? null) ?><?= $score($l['scores']['sec'] ?? null) ?>
-      <span class="acts"><a class="btn ghost" href="?page=groep&amp;id=<?= (int)$g['id'] ?>#bewerk" title="Naam of website aanpassen">Naam aanpassen</a><?php if ($l): ?><a class="btn ghost" href="./?id=<?= (int)$l['id'] ?>">Rapport</a><?php endif; ?><a class="btn" href="./?url=<?= e(rawurlencode($g['url'])) ?>&amp;group=<?= (int)$g['id'] ?>">Controleer</a></span>
-    </div>
-    <?php endforeach; else: ?><p class="muted">Nog geen websites. Voeg er hieronder een toe, of controleer een site op Home: dan wordt hij vanzelf toegevoegd.</p><?php endif; ?>
+  <div class="phead">
+    <h1>Overzicht</h1>
+    <a class="ic primary" href="?page=overzicht&amp;nieuw=1#nieuw" title="Website toevoegen" aria-label="Website toevoegen"><?= icon('plus') ?><span>Website toevoegen</span></a>
   </div>
 
-  <h2 id="laatste">Laatste rapporten</h2>
-  <div class="hist">
-    <?php $recent = Store::reports(null, 25); if ($recent): ?>
-    <div class="hrow grow hhead"><span>Website en datum</span><span class="c">SEO</span><span class="c x">LH mob.</span><span class="c x">LH desk.</span><span class="c">GEO</span><span class="c">Sec.</span><span></span></div>
-    <?php foreach ($recent as $r): ?>
-    <div class="hrow grow">
-      <span><a href="./?id=<?= (int)$r['id'] ?>"><b><?= e($r['group_title'] ?: $r['host']) ?></b></a><br><span class="muted"><?= e($date($r['date'])) ?></span></span>
-      <?= $score($r['scores']['seo']) ?><span class="x"><?= $score($r['lh']['mobile']) ?></span><span class="x"><?= $score($r['lh']['desktop']) ?></span><?= $score($r['scores']['geo']) ?><?= $score($r['scores']['sec']) ?>
-      <span class="acts"><a class="btn ghost" href="./?id=<?= (int)$r['id'] ?>">Bekijk</a></span>
-    </div>
-    <?php endforeach; else: ?><p class="muted">Nog geen rapporten.</p><?php endif; ?>
-  </div>
-
-  <h2 id="nieuw">Website toevoegen</h2>
-  <form method="post" class="card form">
+  <form method="post" class="card form" id="nieuw" <?= $adding ? '' : 'hidden' ?>>
+    <h2>Website toevoegen</h2>
     <input type="hidden" name="csrf" value="<?= e(st_csrf()) ?>"><input type="hidden" name="do" value="save_group">
-    <label>Naam<input name="title" required placeholder="bijv. Winter Audio Service"></label>
-    <label>Website<input name="url" required placeholder="bijv. winteraudioservice.nl" inputmode="url"></label>
-    <button type="submit">Toevoegen</button>
+    <label>Naam<input name="title" required placeholder="bijv. Winter Audio Service" value="<?= e($_POST['title'] ?? '') ?>" <?= $adding ? 'autofocus' : '' ?>></label>
+    <label>Website<input name="url" required placeholder="bijv. winteraudioservice.nl" inputmode="url" value="<?= e($_POST['url'] ?? '') ?>"></label>
+    <div class="row"><button type="submit">Toevoegen</button><a class="btn ghost" href="?page=overzicht">Annuleren</a></div>
   </form>
+
+  <?php if ($groups): ?>
+  <p class="muted">Laatste rapport per website. Klik op een naam voor alle rapporten van die website.</p>
+  <table class="list">
+    <thead><tr><th>Website</th><th>SEO</th><th class="x">LH mob.</th><th class="x">LH desk.</th><th>GEO</th><th>Sec.</th><th><span class="sr">Acties</span></th></tr></thead>
+    <tbody>
+    <?php foreach ($groups as $g): $l = $g['last']; ?>
+    <tr>
+      <td><a class="name" href="?page=groep&amp;id=<?= (int)$g['id'] ?>"><?= e($g['title']) ?></a><span class="sub2"><?= e($g['host']) ?> · <?= (int)$g['reports'] ?> rapport<?= (int)$g['reports'] === 1 ? '' : 'en' ?><?= $l ? ' · ' . e($date($l['date'])) : '' ?></span></td>
+      <td><?= $score($l['scores']['seo'] ?? null) ?></td><td class="x"><?= $score($l['lh']['mobile'] ?? null) ?></td><td class="x"><?= $score($l['lh']['desktop'] ?? null) ?></td><td><?= $score($l['scores']['geo'] ?? null) ?></td><td><?= $score($l['scores']['sec'] ?? null) ?></td>
+      <td class="acts">
+        <?php if ($l): ?><a class="ic view" href="./?id=<?= (int)$l['id'] ?>" title="Laatste rapport bekijken" aria-label="Laatste rapport bekijken"><?= icon('eye') ?></a><?php endif; ?>
+        <a class="ic" href="./?url=<?= e(rawurlencode($g['url'])) ?>&amp;group=<?= (int)$g['id'] ?>" title="Nu controleren" aria-label="Nu controleren"><?= icon('refresh') ?></a>
+        <a class="ic" href="?page=groep&amp;id=<?= (int)$g['id'] ?>&amp;edit=1#bewerk" title="Naam of website aanpassen" aria-label="Aanpassen"><?= icon('edit') ?></a>
+        <form method="post" onsubmit="return confirm(<?= e(json_encode('Website "' . $g['title'] . '" en alle ' . (int)$g['reports'] . ' rapporten verwijderen?')) ?>)"><input type="hidden" name="csrf" value="<?= e(st_csrf()) ?>"><input type="hidden" name="do" value="delete_group"><input type="hidden" name="id" value="<?= (int)$g['id'] ?>"><button class="ic danger" type="submit" title="Verwijderen" aria-label="Verwijderen"><?= icon('trash') ?></button></form>
+      </td>
+    </tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table>
+  <?php else: ?><p class="muted">Nog geen websites. Klik op "Website toevoegen", of controleer een site op Home: dan wordt hij vanzelf toegevoegd.</p><?php endif; ?>
 </main>
 
 <?php elseif ($page === 'groep'): $g = Store::group((int)($_GET['id'] ?? 0)); ?>
 <main class="wrap page">
   <?php if (!$g): ?><p class="err">Website niet gevonden. <a href="?page=overzicht">Terug naar het overzicht</a></p>
-  <?php else: $reps = Store::reports((int)$g['id'], 500); ?>
+  <?php else: $reps = Store::reports((int)$g['id'], 500); $editing = isset($_GET['edit']) || $error; ?>
   <?php if ($flash): ?><p class="flash"><?= e($flash) ?></p><?php endif; ?>
   <?php if ($error): ?><p class="err"><?= e($error) ?></p><?php endif; ?>
   <p class="crumb"><a href="?page=overzicht">Overzicht</a> ›</p>
-  <div class="rhead"><div><h1><?= e($g['title']) ?> <a class="tag" href="#bewerk">naam aanpassen</a></h1><div class="facts"><a href="<?= e($g['url']) ?>" target="_blank" rel="noopener"><?= e($g['url']) ?></a></div></div>
-    <div class="actions"><a class="btn" href="./?url=<?= e(rawurlencode($g['url'])) ?>&amp;group=<?= (int)$g['id'] ?>">Nu controleren</a></div></div>
-
-  <h2>Rapporten (<?= count($reps) ?> van max. <?= Store::keep() ?>)</h2>
-  <div class="hist">
-    <?php if ($reps): ?>
-    <div class="hrow grow hhead"><span>Datum</span><span class="c">SEO</span><span class="c x">LH mob.</span><span class="c x">LH desk.</span><span class="c">GEO</span><span class="c">Sec.</span><span></span></div>
-    <?php foreach ($reps as $r): ?>
-    <div class="hrow grow">
-      <span><a href="./?id=<?= (int)$r['id'] ?>"><b><?= e($date($r['date'])) ?></b></a></span>
-      <?= $score($r['scores']['seo']) ?><span class="x"><?= $score($r['lh']['mobile']) ?></span><span class="x"><?= $score($r['lh']['desktop']) ?></span><?= $score($r['scores']['geo']) ?><?= $score($r['scores']['sec']) ?>
-      <span class="acts"><a class="btn ghost" href="./?id=<?= (int)$r['id'] ?>">Bekijk</a>
-        <form method="post" onsubmit="return confirm('Dit rapport verwijderen?')"><input type="hidden" name="csrf" value="<?= e(st_csrf()) ?>"><input type="hidden" name="do" value="delete_report"><input type="hidden" name="id" value="<?= (int)$r['id'] ?>"><input type="hidden" name="group" value="<?= (int)$g['id'] ?>"><button class="ghost small" type="submit">Verwijder</button></form></span>
+  <div class="phead">
+    <div><h1><?= e($g['title']) ?></h1><a class="muted" href="<?= e($g['url']) ?>" target="_blank" rel="noopener"><?= e($g['host']) ?></a></div>
+    <div class="acts">
+      <a class="ic primary" href="./?url=<?= e(rawurlencode($g['url'])) ?>&amp;group=<?= (int)$g['id'] ?>" title="Nu controleren"><?= icon('refresh') ?><span>Nu controleren</span></a>
+      <a class="ic" href="?page=groep&amp;id=<?= (int)$g['id'] ?>&amp;edit=1#bewerk" title="Naam of website aanpassen" aria-label="Aanpassen"><?= icon('edit') ?></a>
+      <form method="post" onsubmit="return confirm(<?= e(json_encode('Website "' . $g['title'] . '" en alle ' . count($reps) . ' rapporten verwijderen? Gedeelde links werken dan ook niet meer.')) ?>)"><input type="hidden" name="csrf" value="<?= e(st_csrf()) ?>"><input type="hidden" name="do" value="delete_group"><input type="hidden" name="id" value="<?= (int)$g['id'] ?>"><button class="ic danger" type="submit" title="Website verwijderen" aria-label="Website verwijderen"><?= icon('trash') ?></button></form>
     </div>
-    <?php endforeach; else: ?><p class="muted">Nog geen rapporten voor deze website.</p><?php endif; ?>
   </div>
 
-  <h2 id="bewerk">Naam en website aanpassen</h2>
-  <form method="post" class="card form">
+  <form method="post" class="card form" id="bewerk" <?= $editing ? '' : 'hidden' ?>>
+    <h2>Naam en website aanpassen</h2>
     <input type="hidden" name="csrf" value="<?= e(st_csrf()) ?>"><input type="hidden" name="do" value="save_group"><input type="hidden" name="id" value="<?= (int)$g['id'] ?>">
-    <label>Naam<input name="title" required value="<?= e($g['title']) ?>"></label>
+    <label>Naam<input name="title" required value="<?= e($g['title']) ?>" <?= $editing ? 'autofocus' : '' ?>></label>
     <label>Website<input name="url" required value="<?= e($g['url']) ?>" inputmode="url"></label>
-    <button type="submit">Opslaan</button>
+    <div class="row"><button type="submit">Opslaan</button><a class="btn ghost" href="?page=groep&amp;id=<?= (int)$g['id'] ?>">Annuleren</a></div>
   </form>
 
-  <h2>Website verwijderen</h2>
-  <form method="post" class="card form" onsubmit="return confirm('Website &quot;<?= e($g['title']) ?>&quot; en alle <?= count($reps) ?> rapporten definitief verwijderen?')">
-    <input type="hidden" name="csrf" value="<?= e(st_csrf()) ?>"><input type="hidden" name="do" value="delete_group"><input type="hidden" name="id" value="<?= (int)$g['id'] ?>">
-    <p class="muted">Verwijdert deze website en alle bijbehorende rapporten (ook gedeelde links werken dan niet meer). Dit kan niet ongedaan worden gemaakt.</p>
-    <button type="submit" class="danger">Verwijder website</button>
-  </form>
+  <h2>Rapporten <span class="muted small">(<?= count($reps) ?> van max. <?= Store::keep() ?>)</span></h2>
+  <?php if ($reps): ?>
+  <table class="list">
+    <thead><tr><th>Datum</th><th>SEO</th><th class="x">LH mob.</th><th class="x">LH desk.</th><th>GEO</th><th>Sec.</th><th><span class="sr">Acties</span></th></tr></thead>
+    <tbody>
+    <?php foreach ($reps as $r): ?>
+    <tr>
+      <td><a class="name" href="./?id=<?= (int)$r['id'] ?>"><?= e($date($r['date'])) ?></a></td>
+      <td><?= $score($r['scores']['seo']) ?></td><td class="x"><?= $score($r['lh']['mobile']) ?></td><td class="x"><?= $score($r['lh']['desktop']) ?></td><td><?= $score($r['scores']['geo']) ?></td><td><?= $score($r['scores']['sec']) ?></td>
+      <td class="acts">
+        <a class="ic" href="./?id=<?= (int)$r['id'] ?>" title="Rapport bekijken" aria-label="Rapport bekijken"><?= icon('eye') ?></a>
+        <form method="post" onsubmit="return confirm('Dit rapport verwijderen?')"><input type="hidden" name="csrf" value="<?= e(st_csrf()) ?>"><input type="hidden" name="do" value="delete_report"><input type="hidden" name="id" value="<?= (int)$r['id'] ?>"><input type="hidden" name="group" value="<?= (int)$g['id'] ?>"><button class="ic danger" type="submit" title="Rapport verwijderen" aria-label="Rapport verwijderen"><?= icon('trash') ?></button></form>
+      </td>
+    </tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table>
+  <?php else: ?><p class="muted">Nog geen rapporten. Klik op "Nu controleren".</p><?php endif; ?>
   <?php endif; ?>
 </main>
 

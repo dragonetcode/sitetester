@@ -101,3 +101,42 @@ button.danger{background:var(--bad);color:#fff}
 .sharerow{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.sharerow input{flex:1 1 280px;background:var(--bg);color:var(--ink);border-color:var(--line);padding:10px 12px;font-size:14px}
 .mailpreview pre{white-space:pre-wrap;font-size:13px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px}
 .host{margin:4px 0 0}
+/* lijsten als tabel: kolommen lopen altijd gelijk */
+table.list{width:100%;border-collapse:separate;border-spacing:0 8px;margin-top:4px}
+table.list th{font-size:12px;font-weight:500;color:var(--mut);padding:0 10px;text-align:center;white-space:nowrap}
+table.list th:first-child{text-align:left}
+table.list td{background:var(--card);border-block:1px solid var(--line);padding:12px 10px;text-align:center;vertical-align:middle}
+table.list td:first-child{border-left:1px solid var(--line);border-radius:12px 0 0 12px;text-align:left;width:100%}
+table.list td:last-child{border-right:1px solid var(--line);border-radius:0 12px 12px 0}
+table.list tr:hover td{border-color:light-dark(#d6cfdb,#4a3a52)}
+table.list .name{font-weight:600;text-decoration:none}table.list .name:hover{text-decoration:underline}
+.sub2{display:block;font-size:13px;color:var(--mut);margin-top:2px}
+.sc{font-weight:600;color:var(--c);font-variant-numeric:tabular-nums}
+td.acts{white-space:nowrap;text-align:right}td.acts,.phead .acts{display:table-cell}
+.phead .acts{display:flex;gap:6px;align-items:center}
+.acts form{display:inline;margin:0}
+.ic{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-width:38px;height:38px;padding:0 9px;border-radius:9px;border:1px solid var(--line);background:var(--card);color:var(--ink);text-decoration:none;font:600 14px Inter,sans-serif;cursor:pointer;vertical-align:middle;margin-left:4px}
+.ic:hover{border-color:var(--dusk)}.ic:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.ic.primary{background:var(--accent);border-color:var(--accent);color:#1a0f1f;padding:0 14px}
+.ic.danger:hover{color:var(--bad);border-color:var(--bad)}
+.phead{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;margin:34px 0 18px}
+.phead h1{margin:0}
+.form h2{margin:0;font-size:22px}.form .row{display:flex;gap:8px;flex-wrap:wrap}
+.form{margin-bottom:24px}
+.small{font-size:15px;font-weight:400}
+/* rapport bekijken: compacte kop */
+body.viewing .top{padding:20px 0}body.viewing .top .brand{font-size:26px}body.viewing .top .sub,body.viewing .top .note{display:none}
+@media(max-width:700px){table.list .x{display:none}table.list td,table.list th{padding-inline:6px}.ic span{display:none}.ic.primary{padding:0 10px}.ic{min-width:40px;height:40px;margin-left:2px}td.acts{white-space:normal}}
+[hidden]{display:none!important}
+button.ic.danger,.ic.danger{background:var(--card);color:var(--ink)}
+button.ic.danger:hover,.ic.danger:hover{background:var(--bad);border-color:var(--bad);color:#fff}
+@media(max-width:700px){
+ .menu a{padding:14px 9px}.menu .logo{margin-right:6px}
+ td.acts .ic{min-width:34px;height:34px;padding:0 7px;margin:2px}
+ td.acts{white-space:normal;min-width:84px;width:84px;padding-left:0;line-height:0}td.acts form{display:inline-block}
+}
+button.ic{height:38px;min-height:0;padding:0 9px;margin-top:0;font-size:14px;line-height:1;box-shadow:none}
+button.ic.primary{padding:0 14px}
+.crumb{margin-top:22px}.crumb+.phead{margin-top:10px}
+@media(max-width:700px){tr td.acts a.ic.view{display:none}button.ic{height:34px;padding:0 7px}td.acts{min-width:80px;width:80px}}
+body.viewing .top .brand{margin-bottom:12px}

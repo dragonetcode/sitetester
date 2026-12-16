@@ -7,6 +7,8 @@ const LHN = {performance: 'Prestaties', accessibility: 'Toegankelijkheid', 'best
 const cls = n => n == null ? 'info' : n >= 90 ? 'good' : n >= 50 ? 'warn' : 'bad';
 const clsAudit = s => s >= 0.9 ? 'good' : s >= 0.5 ? 'warn' : 'bad';
 const SHARED = document.getElementById('shared');
+const svg = p => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const ICON = {eye: svg('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>'), refresh: svg('<path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/>')};
 let rep = null, list = [];
 const running = new Set();
 
@@ -82,14 +84,14 @@ function section(cat) {
   const groups = {};
   rep.items.filter(i => i.cat === cat).forEach(i => (groups[i.group] ??= []).push(i));
   const order = {bad: 0, warn: 1, good: 2, info: 3};
-  return Object.entries(groups).map(([g, items]) => `<h3>${esc(g)}</h3>` + items.sort((a, b) => order[a.status] - order[b.status]).map(itemHtml).join('')).join('');
+  return Object.entries(groups).map(([g, items]) => `<h3>${esc(g)}</h3>` + items.sort((a, b) => order[a.status] - order[b.status]).map(i => itemHtml(i)).join('')).join('');
 }
 
 function render() {
   const m = rep.meta, s = rep.scores, p = prev();
   const lm = rep.psi?.mobile?.ok ? rep.psi.mobile.scores.performance : null;
   const ld = rep.psi?.desktop?.ok ? rep.psi.desktop.scores.performance : null;
-  const tile = (label, n, sub, href, before) => `<a class="score ${cls(n)}" href="${href}"><div class="n">${n ?? '…'}${delta(n, before)}</div><div class="l">${label}</div><div class="s">${sub}</div><div class="bar"><i style="width:${n ?? 0}%"></i></div></a>`;
+  const tile = (label, n, sub, href, before) => `<a class="score ${cls(n)}" href="${href}"><div class="n">${n ?? (href === '#lighthouse' && running.size ? '…' : '–')}${delta(n, before)}</div><div class="l">${label}</div><div class="s">${n == null && href === '#lighthouse' && !running.size ? 'Nog niet uitgevoerd' : sub}</div><div class="bar"><i style="width:${n ?? 0}%"></i></div></a>`;
   const counts = c => { const r = {bad: 0, warn: 0}; rep.items.filter(i => i.cat === c).forEach(i => r[i.status] = (r[i.status] || 0) + 1); return `${r.bad} actie nodig, ${r.warn} kan beter`; };
   const d = new Date(m.scanned_at);
   $('#report').innerHTML = `
@@ -113,6 +115,7 @@ function render() {
     <h2 id="geo">GEO: zichtbaarheid in AI-antwoorden</h2><p class="muted">Kunnen ChatGPT, Claude, Perplexity, Copilot en Google AI je site lezen, begrijpen en citeren?</p>${section('geo')}
     <h2 id="sec">Beveiliging</h2><p class="muted">Passieve controle van buitenaf: geen aanvallen, alleen wat iedere bezoeker kan zien.</p>${section('sec')}`;
   $('#report').hidden = false;
+  document.body.classList.add('viewing');
   $('#copy').onclick = copyText;
   $('#print').onclick = () => { document.querySelectorAll('#report details').forEach(x => x.open = true); window.print(); };
   if (SHARED) return;
@@ -244,10 +247,12 @@ async function loadList() {
   try {
     const j = await api({action: 'list'});
     list = j.reports;
-    $('#hist').innerHTML = list.length ? `<div class="hrow hhead"><span>Website</span><span class="c">SEO</span><span class="c x">LH mob.</span><span class="c x">LH desk.</span><span class="c">GEO</span><span class="c">Sec.</span><span></span></div>` +
-      list.slice(0, 2).map(r => `<div class="hrow"><span><a href="?id=${encodeURIComponent(r.id)}"><b>${esc(r.group_title || r.host)}</b></a><br><span class="muted">${new Date(r.date).toLocaleString('nl-NL', {dateStyle: 'medium', timeStyle: 'short'})}</span></span>
-      ${[['seo', r.scores.seo], ['x', r.lh.mobile], ['x', r.lh.desktop], ['geo', r.scores.geo], ['sec', r.scores.sec]].map(([k, n]) => `<span class="c ${cls(n)} ${k === 'x' ? 'x' : ''}">${n ?? '–'}</span>`).join('')}<button type="button" class="ghost again" data-url="${esc(r.host)}" data-group="${r.group_id}" title="Opnieuw controleren">Opnieuw</button></div>`).join('')
-      + (list.length > 2 ? '<p><a href="?page=overzicht#laatste">Alle rapporten in het overzicht</a></p>' : '')
+    const sc = n => `<span class="sc ${cls(n)}">${n ?? '–'}</span>`;
+    $('#hist').innerHTML = list.length ? `<table class="list"><thead><tr><th>Website</th><th>SEO</th><th class="x">LH mob.</th><th class="x">LH desk.</th><th>GEO</th><th>Sec.</th><th><span class="sr">Acties</span></th></tr></thead><tbody>` +
+      list.slice(0, 2).map(r => `<tr><td><a class="name" href="?id=${encodeURIComponent(r.id)}">${esc(r.group_title || r.host)}</a><span class="sub2">${new Date(r.date).toLocaleString('nl-NL', {dateStyle: 'medium', timeStyle: 'short'})}</span></td>
+        <td>${sc(r.scores.seo)}</td><td class="x">${sc(r.lh.mobile)}</td><td class="x">${sc(r.lh.desktop)}</td><td>${sc(r.scores.geo)}</td><td>${sc(r.scores.sec)}</td>
+        <td class="acts"><a class="ic" href="?id=${encodeURIComponent(r.id)}" title="Rapport bekijken" aria-label="Rapport bekijken">${ICON.eye}</a><button type="button" class="ic again" data-url="${esc(r.host)}" data-group="${r.group_id}" title="Opnieuw controleren" aria-label="Opnieuw controleren">${ICON.refresh}</button></td></tr>`).join('') + '</tbody></table>'
+      + (list.length > 2 ? '<p><a href="?page=overzicht">Alle websites in het overzicht</a></p>' : '')
       : '<p class="muted">Nog geen rapporten.</p>';
   } catch (e) { /* lijst is niet kritisch */ }
 }
