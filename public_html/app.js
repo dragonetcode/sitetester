@@ -9,8 +9,9 @@ const clsAudit = s => s >= 0.9 ? 'good' : s >= 0.5 ? 'warn' : 'bad';
 let rep = null, list = [];
 const running = new Set();
 
+const CSRF = document.querySelector('meta[name=csrf]')?.content || '';
 const api = async (q) => {
-  const r = await fetch('api.php?' + new URLSearchParams(q));
+  const r = await fetch('api.php?' + new URLSearchParams(q), {headers: {'X-CSRF': CSRF}});
   const j = await r.json().catch(() => ({error: 'Ongeldig antwoord van server (HTTP ' + r.status + ')'}));
   if (!r.ok || j.error) throw new Error(j.error || 'Fout ' + r.status);
   return j;
@@ -91,7 +92,7 @@ function render() {
   const counts = c => { const r = {bad: 0, warn: 0}; rep.items.filter(i => i.cat === c).forEach(i => r[i.status] = (r[i.status] || 0) + 1); return `${r.bad} actie nodig, ${r.warn} kan beter`; };
   const d = new Date(m.scanned_at);
   $('#report').innerHTML = `
-    <div class="rhead"><div><h2>${esc(m.host)}</h2>
+    <div class="rhead"><div>${rep.group ? `<p class="crumb"><a href="?page=overzicht">Overzicht</a> › <a href="?page=groep&id=${rep.group.id}">${esc(rep.group.title)}</a></p>` : ''}<h2>${esc(m.host)}</h2>
       <div class="facts"><span>${d.toLocaleString('nl-NL', {dateStyle: 'long', timeStyle: 'short'})}</span><span>Status ${esc(m.status)}</span>${m.cms ? `<span>${esc(m.cms)}</span>` : ''}<span>Reactietijd ${Math.round(m.ttfb * 1000)} ms</span>${m.words != null ? `<span>${m.words} woorden</span>` : ''}${p ? `<span>Vergeleken met ${new Date(p.date).toLocaleDateString('nl-NL')}</span>` : ''}</div></div>
       <div class="actions"><button class="ghost" id="copy">Kopieer als tekst</button><button class="ghost" id="print">Print / PDF</button><button id="rescan">Opnieuw controleren</button></div></div>
     ${m.error ? `<div class="err">${esc(m.error)}</div>` : ''}
@@ -111,7 +112,7 @@ function render() {
   $('#report').hidden = false;
   $('#copy').onclick = copyText;
   $('#print').onclick = () => { document.querySelectorAll('#report details').forEach(x => x.open = true); window.print(); };
-  $('#rescan').onclick = () => scan(m.input);
+  $('#rescan').onclick = () => { window.scrollTo({top: 0, behavior: 'smooth'}); scan(m.input, rep.group?.id); };
   document.querySelectorAll('[data-retry]').forEach(b => b.onclick = () => runPsi(b.dataset.retry));
 }
 
@@ -148,7 +149,7 @@ async function runPsi(strategy) {
     const lr = j.lighthouseResult;
     if (lr) { delete lr.fullPageScreenshot; delete lr.i18n; delete lr.timing; ['final-screenshot', 'screenshot-thumbnails', 'network-requests', 'main-thread-tasks', 'script-treemap-data'].forEach(k => delete lr.audits?.[k]); }
     const raw = JSON.stringify(lr ? {lighthouseResult: {categories: lr.categories, audits: lr.audits, fetchTime: lr.fetchTime}, loadingExperience: j.loadingExperience} : {error: j.error || {message: 'HTTP ' + g.status}});
-    const r = await fetch('api.php?' + new URLSearchParams({action: 'psi_save', id: rep.id, strategy}), {method: 'POST', headers: {'Content-Type': 'application/json'}, body: raw});
+    const r = await fetch('api.php?' + new URLSearchParams({action: 'psi_save', id: rep.id, strategy}), {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF': CSRF}, body: raw});
     rep.psi[strategy] = await r.json();
   }
   catch (e) { rep.psi[strategy] = {ok: false, error: e.message}; }
@@ -156,14 +157,14 @@ async function runPsi(strategy) {
   await loadList(); render();
 }
 
-async function scan(url) {
+async function scan(url, group) {
   $('#go').disabled = true;
   $('#report').hidden = true;
   $('#progress').hidden = false;
   $('#ptitle').textContent = 'Bezig met ' + url;
   steps([['Pagina ophalen, SEO-, GEO- en beveiligingscontroles (15 tot 40 seconden)', 'busy']]);
   try {
-    rep = await api({action: 'scan', url});
+    rep = await api(group ? {action: 'scan', url, group} : {action: 'scan', url});
     history.replaceState(null, '', '?id=' + encodeURIComponent(rep.id));
     $('#progress').hidden = true;
     await loadList();
@@ -181,15 +182,15 @@ async function loadList() {
     const j = await api({action: 'list'});
     list = j.reports;
     $('#hist').innerHTML = list.length ? `<div class="hrow hhead"><span>Website</span><span class="c">SEO</span><span class="c x">LH mob.</span><span class="c x">LH desk.</span><span class="c">GEO</span><span class="c">Sec.</span><span></span></div>` +
-      list.map(r => `<div class="hrow"><span><a href="?id=${encodeURIComponent(r.id)}"><b>${esc(r.host)}</b></a><br><span class="muted">${new Date(r.date).toLocaleString('nl-NL', {dateStyle: 'medium', timeStyle: 'short'})}</span></span>
-      ${[['seo', r.scores.seo], ['x', r.lh.mobile], ['x', r.lh.desktop], ['geo', r.scores.geo], ['sec', r.scores.sec]].map(([k, n]) => `<span class="c ${cls(n)} ${k === 'x' ? 'x' : ''}">${n ?? '–'}</span>`).join('')}<button type="button" class="ghost again" data-url="${esc(r.host)}" title="Opnieuw controleren">Opnieuw</button></div>`).join('')
+      list.map(r => `<div class="hrow"><span><a href="?id=${encodeURIComponent(r.id)}"><b>${esc(r.group_title || r.host)}</b></a><br><span class="muted">${new Date(r.date).toLocaleString('nl-NL', {dateStyle: 'medium', timeStyle: 'short'})}</span></span>
+      ${[['seo', r.scores.seo], ['x', r.lh.mobile], ['x', r.lh.desktop], ['geo', r.scores.geo], ['sec', r.scores.sec]].map(([k, n]) => `<span class="c ${cls(n)} ${k === 'x' ? 'x' : ''}">${n ?? '–'}</span>`).join('')}<button type="button" class="ghost again" data-url="${esc(r.host)}" data-group="${r.group_id}" title="Opnieuw controleren">Opnieuw</button></div>`).join('')
       : '<p class="muted">Nog geen rapporten.</p>';
   } catch (e) { /* lijst is niet kritisch */ }
 }
 
 document.addEventListener('click', e => {
   const a = e.target.closest('.again');
-  if (a) { window.scrollTo({top: 0, behavior: 'smooth'}); scan(a.dataset.url); return; }
+  if (a) { window.scrollTo({top: 0, behavior: 'smooth'}); scan(a.dataset.url, a.dataset.group); return; }
   const b = e.target.closest('.cp');
   if (!b) return;
   navigator.clipboard.writeText(b.previousElementSibling.textContent).then(() => { b.textContent = 'Gekopieerd'; setTimeout(() => b.textContent = 'Kopieer', 1500); });
@@ -204,7 +205,7 @@ $('#f').addEventListener('submit', e => { e.preventDefault(); const u = $('#u').
     try { rep = await api({action: 'report', id: q.get('id')}); rep.psi ??= {}; render(); }
     catch (e) { $('#report').innerHTML = `<div class="err">${esc(e.message)}</div>`; $('#report').hidden = false; }
   } else if (q.get('url')) {
-    $('#u').value = q.get('url'); scan(q.get('url'));
+    $('#u').value = q.get('url'); scan(q.get('url'), q.get('group'));
   }
 })();
 }

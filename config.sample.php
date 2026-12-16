@@ -6,4 +6,13 @@ return [
     'pagespeed_key' => '',
     // Wachtwoord voor de tool. Leeg = geen login (prima lokaal, NIET online).
     'password' => '',
+    // Database. Leeg laten = lokaal SQLite-bestand in storage/ (geen installatie nodig).
+    // Online vult de deploy dit in uit de GitHub-secrets DB_HOST, DB_NAME, DB_USER, DB_PASSWORD.
+    'db' => [
+        'host' => '',
+        'name' => '',
+        'user' => '',
+        'password' => '',
+        'port' => '',
+    ],
 ];

@@ -5,7 +5,7 @@ met per punt een stappenplan. Open https://sitetester.test, vul een domein in en
 
 - `public_html/`  webroot (index.php, api.php, app.js, app.css)
 - `src/`     de checks: Checker.php (SEO/GEO/security), PageSpeed.php (Lighthouse via Google), Http.php
-- `storage/reports/` opgeslagen rapporten (JSON per domein en tijdstip), zodat je kunt vergelijken
+- Opslag: groepen, rapporten en instellingen in MariaDB (online) of een SQLite-bestand `storage/sitetester.sqlite` (lokaal, als er geen db in config.php staat). Oude JSON-rapporten in `storage/reports/` worden bij de eerste start automatisch ingelezen.
 - `config.php` je eigen instellingen (kopie van config.sample.php), o.a. de gratis PageSpeed API-sleutel
 
 Direct een scan starten via de URL: https://sitetester.test/?url=voorbeeld.nl
@@ -26,6 +26,7 @@ Per environment (Settings > Environments > Production / Test) in te stellen. Gev
 | `FTP_PORT` | poort (optioneel, standaard 21) |
 | `FTP_PATH` | map op de server waar de app komt, bijv. `/domains/sitetester.dragonet.nl` |
 | `SITETESTER_PASSWORD` | wachtwoord voor de tool (verplicht online) |
+| `DB_HOST`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | MariaDB/MySQL-database (tabellen worden automatisch aangemaakt); optioneel `DB_PORT` |
 | `PAGESPEED_KEY` | gratis Google PageSpeed API-sleutel (optioneel, maar aanbevolen) |
 
 De deploy maakt `config.php` aan uit deze secrets. Rapporten in `storage/reports/` blijven bij een deploy staan.

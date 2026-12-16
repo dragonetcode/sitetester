@@ -23,9 +23,19 @@ jobs:
         env:
           PAGESPEED_KEY: ${{ secrets.PAGESPEED_KEY || vars.PAGESPEED_KEY }}
           SITETESTER_PASSWORD: ${{ secrets.SITETESTER_PASSWORD }}
+          DB_HOST: ${{ secrets.DB_HOST || vars.DB_HOST }}
+          DB_NAME: ${{ secrets.DB_NAME || vars.DB_NAME }}
+          DB_USER: ${{ secrets.DB_USER || vars.DB_USER }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          DB_PORT: ${{ secrets.DB_PORT || vars.DB_PORT }}
         run: |
           if [ -z "$SITETESTER_PASSWORD" ]; then echo "::error::Secret SITETESTER_PASSWORD ontbreekt; zonder wachtwoord staat de tool open voor iedereen."; exit 1; fi
-          php -r 'file_put_contents("config.php", "<?php\nreturn " . var_export(["pagespeed_key" => getenv("PAGESPEED_KEY") ?: "", "password" => getenv("SITETESTER_PASSWORD")], true) . ";\n");'
+          if [ -z "$DB_HOST" ] || [ -z "$DB_NAME" ]; then echo "::error::DB_HOST en/of DB_NAME ontbreekt in het environment."; exit 1; fi
+          php -r 'file_put_contents("config.php", "<?php\nreturn " . var_export([
+            "pagespeed_key" => getenv("PAGESPEED_KEY") ?: "",
+            "password" => getenv("SITETESTER_PASSWORD"),
+            "db" => ["host" => getenv("DB_HOST"), "name" => getenv("DB_NAME"), "user" => getenv("DB_USER"), "password" => getenv("DB_PASSWORD"), "port" => getenv("DB_PORT") ?: ""],
+          ], true) . ";\n");'
 
       - name: lftp installeren
         run: sudo apt-get update -qq && sudo apt-get install -y -qq lftp
@@ -51,7 +61,7 @@ jobs:
           mkdir -p -f "$FTP_PATH/storage/reports"
           mirror --reverse --delete --verbose --parallel=4 \
             --exclude-glob .git* --exclude ^\.git/ --exclude ^\.github/ --exclude ^\.idea/ --exclude-glob .DS_Store \
-            --exclude ^storage/reports/ \
+            --exclude ^storage/reports/ --exclude ^storage/sitetester\.sqlite \
             ./ "$FTP_PATH"
           bye
           LFTP

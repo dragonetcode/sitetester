@@ -71,3 +71,25 @@ code{font-size:.92em;background:light-dark(#f0ecf2,#2a1f30);padding:1px 5px;bord
 .code{position:relative}.code .cp{position:absolute;top:6px;right:6px;padding:4px 10px;min-height:0;font-size:12px;background:var(--card)}
 @media print{.cp{display:none}}
 .hrow a{text-decoration:none}.hrow a:hover b{text-decoration:underline}.again{padding:6px 10px;min-height:36px;font-size:13px}
+.menu{background:var(--band);border-bottom:1px solid #33283a;position:sticky;top:0;z-index:5}
+.menu .wrap{display:flex;gap:4px;align-items:center;overflow-x:auto}
+.menu a{color:#cdbfd6;text-decoration:none;padding:14px 12px;font-weight:500;flex:none;border-bottom:3px solid transparent}
+.menu a:hover{color:#fff}.menu a[aria-current]{color:#fff;border-color:var(--accent)}
+.menu .logo{color:#fff;font:500 19px "Inter Tight",sans-serif;margin-right:14px;padding-left:0}
+.top h1.brand{margin:0}
+.page{padding-bottom:60px}.page h1{font:300 40px/1.1 "Inter Tight",sans-serif;margin:34px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
+ol.card{padding-left:40px}
+.form{display:grid;gap:14px;max-width:560px}
+.form label{display:grid;gap:6px;font-weight:600}
+.form input{background:var(--bg);color:var(--ink);border-color:var(--line);flex:none}
+.flash{background:var(--card);border:1px solid var(--good);border-radius:10px;padding:12px 16px;margin-top:24px}
+.btn{display:inline-flex;align-items:center;font:600 14px Inter,sans-serif;padding:8px 14px;border-radius:10px;background:var(--accent);color:#1a0f1f;text-decoration:none;min-height:38px}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button.small{padding:6px 10px;min-height:36px;font-size:13px}
+button.danger{background:var(--bad);color:#fff}
+.crumb{margin:0 0 4px;font-size:14px;color:var(--mut)}.crumb a{color:var(--mut)}
+.acts{display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap}.acts form{margin:0;display:inline}
+.hrow.grow{grid-template-columns:minmax(0,1.6fr) repeat(5,minmax(44px,.5fr)) minmax(150px,auto)}
+@media(max-width:600px){.hrow.grow{grid-template-columns:minmax(0,1fr) repeat(3,40px)}.hrow.grow .acts{grid-column:1/-1;justify-content:flex-start}.page h1{font-size:30px}}
+@media print{.menu{display:none}}
