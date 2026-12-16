@@ -49,7 +49,7 @@ $hasKey = (bool)(st_config()['pagespeed_key'] ?? ''); ?>
     <ol>
       <li>Ga naar <a href="https://developers.google.com/speed/docs/insights/v5/get-started" target="_blank" rel="noopener">developers.google.com/speed/docs/insights/v5/get-started</a> en klik op <b>Get a Key</b>.</li>
       <li>Kies of maak een Google Cloud-project; de sleutel wordt direct getoond. Kopieer hem.</li>
-      <li>Lokaal: kopieer <code>config.sample.php</code> naar <code>config.php</code> (in de hoofdmap, naast <code>public</code>) en plak de sleutel bij <code>pagespeed_key</code>. Online: zet hem als GitHub-secret <code>PAGESPEED_KEY</code>; de deploy maakt dan zelf de config aan.</li>
+      <li>Lokaal: kopieer <code>config.sample.php</code> naar <code>config.php</code> (in de hoofdmap, naast <code>public_html</code>) en plak de sleutel bij <code>pagespeed_key</code>. Online: zet hem als GitHub-secret <code>PAGESPEED_KEY</code>; de deploy maakt dan zelf de config aan.</li>
       <li>Ververs deze pagina. Je kunt zo’n 25.000 controles per dag doen, gratis.</li>
     </ol>
   </section>

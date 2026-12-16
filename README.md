@@ -3,7 +3,7 @@
 Lokale tool die een website controleert op SEO, GEO (zichtbaarheid in AI-antwoorden) en beveiliging,
 met per punt een stappenplan. Open https://sitetester.test, vul een domein in en klik op Controleer.
 
-- `public/`  webroot (index.php, api.php, app.js, app.css)
+- `public_html/`  webroot (index.php, api.php, app.js, app.css)
 - `src/`     de checks: Checker.php (SEO/GEO/security), PageSpeed.php (Lighthouse via Google), Http.php
 - `storage/reports/` opgeslagen rapporten (JSON per domein en tijdstip), zodat je kunt vergelijken
 - `config.php` je eigen instellingen (kopie van config.sample.php), o.a. de gratis PageSpeed API-sleutel
@@ -14,7 +14,7 @@ Vereist PHP 8.1+ met de extensies curl, dom, openssl en mbstring (standaard in H
 ## Online (sitetester.dragonet.nl)
 
 Een push of merge naar `master` deployt naar het GitHub-environment **Production**, naar `test` naar **Test**. Dat gebeurt via GitHub Actions (`.github/workflows/deploy.yml`) met FTP (lftp, TLS als de server dat ondersteunt) naar de server gezet.
-Laat de webroot van het domein bij voorkeur naar de map `public/` wijzen. Kan dat niet, dan schermen `src/.htaccess` en `storage/.htaccess` die mappen af (alleen op Apache/LiteSpeed).
+Laat de webroot van het domein bij voorkeur naar de map `public_html/` wijzen. Kan dat niet, dan schermen `src/.htaccess` en `storage/.htaccess` die mappen af (alleen op Apache/LiteSpeed).
 
 Per environment (Settings > Environments > Production / Test) in te stellen. Gevoelige waarden als secret; `FTP_HOST`, `FTP_USER`, `FTP_PORT`, `FTP_PATH` mogen ook als variable:
 

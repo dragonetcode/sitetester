@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: PHP-syntax controleren
-        run: for f in $(find src public -name '*.php'); do php -l "$f"; done
+        run: for f in $(find src public_html -name '*.php'); do php -l "$f"; done
 
       - name: config.php aanmaken uit secrets
         env:
