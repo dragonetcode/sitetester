@@ -2,14 +2,15 @@ name: Deploy
 
 on:
   push:
-    branches: [master, test]
+    # Test-deploy staat tijdelijk uit; zet 'test' hier terug (en in de if hieronder) om hem aan te zetten.
+    branches: [master]
   workflow_dispatch:
 
 concurrency: deploy-${{ github.ref_name }}
 
 jobs:
   deploy:
-    if: github.ref_name == 'master' || github.ref_name == 'test'
+    if: github.ref_name == 'master'
     runs-on: ubuntu-latest
     # master -> Production, test -> Test. Secrets en variables komen uit het GitHub-environment.
     environment: ${{ github.ref_name == 'master' && 'Production' || 'Test' }}
