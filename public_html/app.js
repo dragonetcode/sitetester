@@ -34,8 +34,8 @@ const details = d => {
   return '<div class="det"><ul>' + d.slice(0, 40).map(x => '<li>' + esc(typeof x === 'string' ? x : 'H' + x.l + ': ' + x.t) + '</li>').join('') + '</ul></div>';
 };
 
-const itemHtml = it => `<details class="item ${it.status}" ${it.status === 'bad' ? 'open' : ''}>
-  <summary><span class="dot" title="${ST[it.status]}"></span><span class="t">${esc(it.title)} <span class="tag">${ST[it.status]}</span></span><span class="v">${esc(it.value)}</span></summary>
+const itemHtml = (it, prio = 0) => `<details class="item ${it.status}" ${prio ? '' : `id="i-${it.cat}-${esc(it.id)}"`} ${it.status === 'bad' && !prio ? 'open' : ''}>
+  <summary><span class="dot" title="${ST[it.status]}"></span><span class="t">${prio ? prio + '. ' : ''}${esc(it.title)} <span class="tag">${prio ? CAT[it.cat] : ST[it.status]}</span>${prio ? ' <span class="tag">Stappenplan: klik hier</span>' : ''}</span><span class="v">${esc(it.value)}</span></summary>
   <div class="body">${advice(it.advice) || (it.status === 'good' ? '<p class="muted">Niets te doen.</p>' : '')}${details(it.details)}</div>
 </details>`;
 
@@ -71,9 +71,9 @@ function priorities() {
   const top = rep.items.filter(i => i.status === 'bad' || (i.status === 'warn' && i.weight >= 1))
     .sort((a, b) => (w[b.status] * b.weight) - (w[a.status] * a.weight)).slice(0, 10);
   const lhm = rep.psi?.mobile;
-  const extra = lhm?.ok && lhm.scores.performance < 50 ? `<li><b>Mobiele snelheid is laag (${lhm.scores.performance}/100).</b> <span class="tag">Lighthouse</span><br><span class="muted">Begin met de bovenste verbeterpunten in het Lighthouse-blok hieronder.</span></li>` : '';
+  const extra = lhm?.ok && lhm.scores.performance < 50 ? `<li><b>Mobiele snelheid is laag (${lhm.scores.performance}/100).</b> <span class="tag">Lighthouse</span><br><span class="muted">Begin met de bovenste verbeterpunten in het <a href="#lighthouse">Lighthouse-blok</a>; klik op een punt voor uitleg.</span></li>` : '';
   if (!top.length && !extra) return '<p class="muted">Geen urgente punten gevonden.</p>';
-  return '<div class="prio"><ol>' + extra + top.map(i => `<li class="${i.status}"><span class="dot"></span> <b>${esc(i.title)}</b> <span class="tag">${CAT[i.cat]}</span><br><span class="muted">${esc(i.value)}</span>${i.advice?.[0] ? '<br>' + md(i.advice.filter(Boolean)[0].split('\n')[0]) : ''}</li>`).join('') + '</ol></div>';
+  return (extra ? '<div class="prio"><ol>' + extra + '</ol></div>' : '') + '<p class="muted">Klik op een punt voor het stappenplan: waar je het aanpast en wat er moet komen te staan.</p>' + top.map((i, n) => itemHtml(i, n + 1)).join('');
 }
 
 function section(cat) {
