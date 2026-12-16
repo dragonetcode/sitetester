@@ -84,7 +84,8 @@ function section(cat) {
   const groups = {};
   rep.items.filter(i => i.cat === cat).forEach(i => (groups[i.group] ??= []).push(i));
   const order = {bad: 0, warn: 1, good: 2, info: 3};
-  return Object.entries(groups).map(([g, items]) => `<h3>${esc(g)}</h3>` + items.sort((a, b) => order[a.status] - order[b.status]).map(i => itemHtml(i)).join('')).join('');
+  return '<div class="cat">' + Object.entries(groups).map(([g, items]) => `<div class="grp"><h3>${esc(g)}</h3>` + items.sort((a, b) => order[a.status] - order[b.status]).map(i => itemHtml(i)).join('') + '</div>').join('')
+    + '<p class="allok">Geen issues in dit onderdeel: alle controles zijn in orde.</p></div>';
 }
 
 function render() {
@@ -108,21 +109,47 @@ function render() {
       ${tile('GEO', s.geo, counts('geo'), '#geo', p?.scores?.geo)}
       ${tile('Beveiliging', s.sec, counts('sec'), '#sec', p?.scores?.sec)}
     </div>
-    ${window.STViz ? STViz.report(rep, list) : ''}
-    <nav class="nav"><a href="#prio">Prioriteiten</a><a href="#seo">SEO</a><a href="#lighthouse">Lighthouse</a><a href="#geo">GEO</a><a href="#sec">Beveiliging</a></nav>
+    <nav class="nav" aria-label="Onderdelen van het rapport"><div class="links"><a href="#prio">Eerst aanpakken</a><a href="#grafieken">Grafieken</a><a href="#seo">SEO</a><a href="#lighthouse">Lighthouse</a><a href="#geo">GEO</a><a href="#sec">Beveiliging</a></div>
+      <label class="switch"><input type="checkbox" id="onlyIssues"${onlyIssues() ? ' checked' : ''}><span class="knob" aria-hidden="true"></span><span class="lbl">Alleen issues</span></label></nav>
     <h2 id="prio">Eerst aanpakken</h2>${priorities()}
+    ${window.STViz ? '<h2 id="grafieken">Grafieken</h2>' + STViz.report(rep, list) : ''}
     <h2 id="seo">SEO on-page</h2><p class="muted">Controles in de stijl van een Seobility-audit, op de homepage en een steekproef van interne links.</p>${section('seo')}
     <h2 id="lighthouse">Lighthouse (Google PageSpeed)</h2><div class="lh">${lhCard('mobile')}${lhCard('desktop')}</div>
     <h2 id="geo">GEO: zichtbaarheid in AI-antwoorden</h2><p class="muted">Kunnen ChatGPT, Claude, Perplexity, Copilot en Google AI je site lezen, begrijpen en citeren?</p>${section('geo')}
     <h2 id="sec">Beveiliging</h2><p class="muted">Passieve controle van buitenaf: geen aanvallen, alleen wat iedere bezoeker kan zien.</p>${section('sec')}`;
   $('#report').hidden = false;
   document.body.classList.add('viewing');
+  document.body.classList.toggle('issues-only', onlyIssues());
+  $('#onlyIssues').onchange = e => { try { localStorage.setItem('st_only_issues', e.target.checked ? '1' : '0'); } catch (x) { /* */ } document.body.classList.toggle('issues-only', e.target.checked); };
+  spy();
   $('#copy').onclick = copyText;
   $('#print').onclick = () => { document.querySelectorAll('#report details').forEach(x => x.open = true); window.print(); };
   if (SHARED) return;
   $('#share').onclick = toggleShare;
   $('#rescan').onclick = () => { window.scrollTo({top: 0, behavior: 'smooth'}); scan(m.input, rep.group?.id); };
   document.querySelectorAll('[data-retry]').forEach(b => b.onclick = () => runPsi(b.dataset.retry));
+}
+
+function onlyIssues() { try { return localStorage.getItem('st_only_issues') === '1'; } catch (e) { return false; } }
+
+// markeer in het rapportmenu welk onderdeel in beeld is, en zet de hoogte van de vaste balk in een CSS-variabele
+function spy() {
+  const menu = document.querySelector('.menu');
+  const setH = () => document.documentElement.style.setProperty('--menu-h', (menu ? menu.offsetHeight : 0) + 'px');
+  setH(); window.addEventListener('resize', setH);
+  const links = [...document.querySelectorAll('.nav .links a')];
+  const secs = links.map(a => document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  if (!('IntersectionObserver' in window) || !secs.length) return;
+  const vis = new Map();
+  const io = new IntersectionObserver(es => {
+    es.forEach(e => vis.set(e.target.id, e.boundingClientRect.top));
+    let cur = secs[0].id;
+    secs.forEach(sct => { if (sct.getBoundingClientRect().top < 160) cur = sct.id; });
+    links.forEach(a => a.toggleAttribute('aria-current', a.getAttribute('href') === '#' + cur));
+    const act = links.find(a => a.hasAttribute('aria-current'));
+    if (act) act.scrollIntoView({block: 'nearest', inline: 'nearest'});
+  }, {rootMargin: '-120px 0px -60% 0px', threshold: [0, 1]});
+  secs.forEach(sct => io.observe(sct));
 }
 
 function topIssues(n = 5) {
