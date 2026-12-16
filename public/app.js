@@ -138,7 +138,19 @@ function steps(list) {
 
 async function runPsi(strategy) {
   running.add(strategy); render();
-  try { rep.psi[strategy] = await api({action: 'psi', id: rep.id, strategy}); }
+  try {
+    const cfg = await api({action: 'psi_start', id: rep.id});
+    const q = new URLSearchParams({url: cfg.url, strategy, locale: 'nl'});
+    ['performance', 'accessibility', 'best-practices', 'seo'].forEach(c => q.append('category', c));
+    if (cfg.key) q.set('key', cfg.key);
+    const g = await fetch('https://www.googleapis.com/pagespeedonline/v5/runPagespeed?' + q);
+    const j = await g.json().catch(() => ({error: {message: 'Geen geldig antwoord van Google (HTTP ' + g.status + ')'}}));
+    const lr = j.lighthouseResult;
+    if (lr) { delete lr.fullPageScreenshot; delete lr.i18n; delete lr.timing; ['final-screenshot', 'screenshot-thumbnails', 'network-requests', 'main-thread-tasks', 'script-treemap-data'].forEach(k => delete lr.audits?.[k]); }
+    const raw = JSON.stringify(lr ? {lighthouseResult: {categories: lr.categories, audits: lr.audits, fetchTime: lr.fetchTime}, loadingExperience: j.loadingExperience} : {error: j.error || {message: 'HTTP ' + g.status}});
+    const r = await fetch('api.php?' + new URLSearchParams({action: 'psi_save', id: rep.id, strategy}), {method: 'POST', headers: {'Content-Type': 'application/json'}, body: raw});
+    rep.psi[strategy] = await r.json();
+  }
   catch (e) { rep.psi[strategy] = {ok: false, error: e.message}; }
   running.delete(strategy);
   await loadList(); render();

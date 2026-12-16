@@ -30,6 +30,15 @@ final class PageSpeed
             }
             return ['ok' => false, 'error' => $msg, 'hint' => $hint];
         }
+        return self::parse($j, $url, $strategy);
+    }
+
+    /** Zet een ruwe PageSpeed-respons om naar een compact resultaat. */
+    public static function parse(array $j, string $url, string $strategy): array
+    {
+        if (empty($j['lighthouseResult'])) {
+            return ['ok' => false, 'error' => $j['error']['message'] ?? 'Geen Lighthouse-resultaat'];
+        }
         $lh = $j['lighthouseResult'];
         $scores = [];
         foreach ($lh['categories'] as $id => $c) {

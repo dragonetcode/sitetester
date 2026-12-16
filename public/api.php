@@ -51,6 +51,34 @@ try {
             st_merge($id, ['psi', $strategy], $psi); // mobiel en desktop lopen tegelijk
             out($psi);
 
+        case 'psi_start':
+            // De browser roept Google zelf aan (dat duurt 30-90 s en zou anders op een servertimeout stuklopen)
+            $rep = st_load((string)($_GET['id'] ?? ''));
+            if (!$rep) {
+                out(['error' => 'Rapport niet gevonden'], 404);
+            }
+            out(['url' => $rep['meta']['final_url'], 'key' => st_config()['pagespeed_key'] ?? '']);
+
+        case 'psi_save':
+            $id = (string)($_GET['id'] ?? '');
+            $strategy = ($_GET['strategy'] ?? 'mobile') === 'desktop' ? 'desktop' : 'mobile';
+            $rep = st_load($id);
+            if (!$rep) {
+                out(['error' => 'Rapport niet gevonden'], 404);
+            }
+            $raw = json_decode((string)file_get_contents('php://input'), true);
+            if (!is_array($raw)) {
+                out(['error' => 'Ongeldige PageSpeed-data'], 400);
+            }
+            if (isset($raw['error'])) {
+                $msg = $raw['error']['message'] ?? 'Onbekende fout';
+                $psi = ['ok' => false, 'error' => $msg, 'hint' => str_contains($msg, 'Quota') ? 'De gratis anonieme limiet van Google is op. Zet een eigen gratis API-sleutel in config.php (zie instructie onderaan).' : null];
+            } else {
+                $psi = SiteTester\PageSpeed::parse($raw, $rep['meta']['final_url'], $strategy);
+            }
+            st_merge($id, ['psi', $strategy], $psi);
+            out($psi);
+
         case 'report':
             $rep = st_load((string)($_GET['id'] ?? ''));
             $rep ? out($rep) : out(['error' => 'Rapport niet gevonden'], 404);

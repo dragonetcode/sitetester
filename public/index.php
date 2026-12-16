@@ -54,6 +54,6 @@ $hasKey = (bool)(st_config()['pagespeed_key'] ?? ''); ?>
     </ol>
   </section>
 </main>
-<script src="app.js?v=1"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>
