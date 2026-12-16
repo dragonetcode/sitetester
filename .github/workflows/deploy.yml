@@ -10,6 +10,8 @@ concurrency: deploy-${{ github.ref_name }}
 
 jobs:
   deploy:
+    # Test-deploy staat tijdelijk uit: alleen master draait.
+    if: github.ref_name == 'master'
     runs-on: ubuntu-latest
     # master -> Production, test -> Test. Secrets en variables komen uit het GitHub-environment.
     environment: ${{ github.ref_name == 'master' && 'Production' || 'Test' }}
