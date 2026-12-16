@@ -13,10 +13,10 @@ Vereist PHP 8.1+ met de extensies curl, dom, openssl en mbstring (standaard in H
 
 ## Online (sitetester.dragonet.nl)
 
-Elke push (of merge) naar `master` wordt via GitHub Actions (`.github/workflows/deploy.yml`) met FTP (lftp, TLS als de server dat ondersteunt) naar de server gezet.
+Een push of merge naar `master` deployt naar het GitHub-environment **Production**, naar `test` naar **Test**. Dat gebeurt via GitHub Actions (`.github/workflows/deploy.yml`) met FTP (lftp, TLS als de server dat ondersteunt) naar de server gezet.
 Laat de webroot van het domein bij voorkeur naar de map `public/` wijzen. Kan dat niet, dan schermen `src/.htaccess` en `storage/.htaccess` die mappen af (alleen op Apache/LiteSpeed).
 
-Benodigde GitHub-secrets (Settings > Secrets and variables > Actions):
+Per environment (Settings > Environments > Production / Test) in te stellen. Gevoelige waarden als secret; `FTP_HOST`, `FTP_USER`, `FTP_PORT`, `FTP_PATH` mogen ook als variable:
 
 | Secret | Inhoud |
 |---|---|

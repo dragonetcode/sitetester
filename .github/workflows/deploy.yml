@@ -1,15 +1,17 @@
-name: Deploy naar sitetester.dragonet.nl
+name: Deploy
 
 on:
   push:
-    branches: [master]
+    branches: [master, test]
   workflow_dispatch:
 
-concurrency: deploy
+concurrency: deploy-${{ github.ref_name }}
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    # master -> Production, test -> Test. Secrets en variables komen uit het GitHub-environment.
+    environment: ${{ github.ref_name == 'master' && 'Production' || 'Test' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -18,7 +20,7 @@ jobs:
 
       - name: config.php aanmaken uit secrets
         env:
-          PAGESPEED_KEY: ${{ secrets.PAGESPEED_KEY }}
+          PAGESPEED_KEY: ${{ secrets.PAGESPEED_KEY || vars.PAGESPEED_KEY }}
           SITETESTER_PASSWORD: ${{ secrets.SITETESTER_PASSWORD }}
         run: |
           if [ -z "$SITETESTER_PASSWORD" ]; then echo "::error::Secret SITETESTER_PASSWORD ontbreekt; zonder wachtwoord staat de tool open voor iedereen."; exit 1; fi
@@ -29,12 +31,15 @@ jobs:
 
       - name: Uploaden via FTP (met TLS als de server dat ondersteunt)
         env:
-          FTP_HOST: ${{ secrets.FTP_HOST }}
-          FTP_USER: ${{ secrets.FTP_USER }}
+          FTP_HOST: ${{ secrets.FTP_HOST || vars.FTP_HOST }}
+          FTP_USER: ${{ secrets.FTP_USER || vars.FTP_USER }}
           FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
-          FTP_PORT: ${{ secrets.FTP_PORT || '21' }}
-          FTP_PATH: ${{ secrets.FTP_PATH }}
+          FTP_PORT: ${{ secrets.FTP_PORT || vars.FTP_PORT || '21' }}
+          FTP_PATH: ${{ secrets.FTP_PATH || vars.FTP_PATH }}
         run: |
+          for v in FTP_HOST FTP_USER FTP_PASSWORD FTP_PATH; do
+            if [ -z "${!v}" ]; then echo "::error::$v ontbreekt in environment ${{ github.ref_name == 'master' && 'Production' || 'Test' }} (secret of variable)."; exit 1; fi
+          done
           lftp -p "$FTP_PORT" -u "$FTP_USER,$FTP_PASSWORD" "$FTP_HOST" <<LFTP
           set ftp:ssl-allow true
           set ftp:passive-mode true
