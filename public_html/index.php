@@ -131,6 +131,7 @@ $date = fn($d) => $d ? date('d-m-Y H:i', strtotime($d)) : '';
     <div id="hist" class="hist"><p class="muted">Nog geen rapporten.</p></div>
   </details>
 </main>
+<script src="<?= $asset('viz.js') ?>"></script>
 <script src="<?= $asset('app.js') ?>"></script>
 
 <?php elseif ($page === 'overzicht'): $groups = Store::groups(); $adding = isset($_GET['nieuw']) || $error; ?>
@@ -196,6 +197,11 @@ $date = fn($d) => $d ? date('d-m-Y H:i', strtotime($d)) : '';
     <div class="row"><button type="submit">Opslaan</button><a class="btn ghost" href="?page=groep&amp;id=<?= (int)$g['id'] ?>">Annuleren</a></div>
   </form>
 
+  <?php if (count($reps) > 1): ?>
+  <div id="trend" class="viz one"></div>
+  <script type="application/json" id="trend-data"><?= json_encode(array_map(fn($r) => ['date' => $r['date'], 'scores' => $r['scores'], 'host' => $r['host']], $reps), JSON_HEX_TAG | JSON_HEX_AMP) ?></script>
+  <script src="<?= $asset('viz.js') ?>"></script>
+  <?php endif; ?>
   <h2>Rapporten <span class="muted small">(<?= count($reps) ?> van max. <?= Store::keep() ?>)</span></h2>
   <?php if ($reps): ?>
   <table class="list">

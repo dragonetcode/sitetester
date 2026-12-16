@@ -62,7 +62,7 @@ function lhCard(strategy) {
   const field = p.field ? Object.entries(p.field).filter(([k]) => k !== '_overall').map(([k, v]) => `<div class="${fc[v.category] || 'info'}"><span class="muted">${k}</span><b>${esc(v.value)}</b></div>`).join('') : '';
   const issues = (p.issues || []).slice(0, 25).map(i => `<details class="item ${clsAudit(i.score)}">
     <summary><span class="dot"></span><span class="t">${esc(i.title)} <span class="tag">${LHN[i.cat] || i.cat}</span></span><span class="v">${esc(i.display || '')}</span></summary>
-    <div class="body"><p>${md(i.description)}</p>${details(i.items)}</div></details>`).join('');
+    <div class="body"><p>${md(i.description)}</p>${i.advice && i.advice.length ? '<p class="lead">Zo los je het op:</p>' + advice(i.advice) : ''}${i.items && i.items.length ? '<p class="lead">Gevonden op deze pagina:</p>' : ''}${details(i.items)}</div></details>`).join('');
   return `<div class="lhcard"><h3>${name} <a class="tag" href="${esc(p.report_url)}" target="_blank" rel="noopener">volledig rapport bij Google</a></h3>
     <div class="lhs">${sc}</div>
     <h3>Labmeting</h3><div class="metrics">${lab}</div>
@@ -108,6 +108,7 @@ function render() {
       ${tile('GEO', s.geo, counts('geo'), '#geo', p?.scores?.geo)}
       ${tile('Beveiliging', s.sec, counts('sec'), '#sec', p?.scores?.sec)}
     </div>
+    ${window.STViz ? STViz.report(rep, list) : ''}
     <nav class="nav"><a href="#prio">Prioriteiten</a><a href="#seo">SEO</a><a href="#lighthouse">Lighthouse</a><a href="#geo">GEO</a><a href="#sec">Beveiliging</a></nav>
     <h2 id="prio">Eerst aanpakken</h2>${priorities()}
     <h2 id="seo">SEO on-page</h2><p class="muted">Controles in de stijl van een Seobility-audit, op de homepage en een steekproef van interne links.</p>${section('seo')}

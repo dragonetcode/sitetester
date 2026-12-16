@@ -34,7 +34,8 @@ unset($rep['share_token']);
 <?php else: ?>
   <section id="report"></section>
   <script type="application/json" id="shared"><?= json_encode($rep, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?></script>
-  <script src="<?= $asset('app.js') ?>"></script>
+  <script src="<?= $asset('viz.js') ?>"></script>
+<script src="<?= $asset('app.js') ?>"></script>
 <?php endif; ?>
 </main>
 </body>
