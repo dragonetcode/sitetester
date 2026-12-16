@@ -355,6 +355,131 @@ final class Checker
         return $out;
     }
 
+    private function en(): bool
+    {
+        return str_starts_with(strtolower((string)$this->attr('//html', 'lang')), 'en');
+    }
+
+    private function cut(string $t, int $max): string
+    {
+        $t = trim(preg_replace('/\s+/u', ' ', $t));
+        if (mb_strlen($t) <= $max) {
+            return $t;
+        }
+        $t = mb_substr($t, 0, $max);
+        return rtrim(preg_replace('/\s+\S*$/u', '', $t), ' ,.;:-') ;
+    }
+
+    /** Eerste inhoudelijke alinea van de pagina. */
+    private function intro(): string
+    {
+        foreach ($this->q('//main//p|//article//p|//body//p') as $p) {
+            $t = $this->text($p);
+            if (mb_strlen($t) > 60 && !preg_match('/cookie|privacy|©/i', $t)) {
+                return $t;
+            }
+        }
+        return '';
+    }
+
+    private function h1(): string
+    {
+        $n = $this->q('//h1')[0] ?? null;
+        return $n ? $this->text($n) : '';
+    }
+
+    /** Hoofdmenu-links: [tekst, url]. */
+    private function navLinks(int $max = 12): array
+    {
+        $out = [];
+        $nodes = $this->q('//nav//a[@href]') ?: $this->q('//header//a[@href]');
+        foreach ($nodes as $a) {
+            $t = $this->text($a);
+            $u = Http::absolute($a->getAttribute('href'), $this->finalUrl);
+            $h = strtolower(parse_url($u, PHP_URL_HOST) ?? '');
+            if ($t === '' || mb_strlen($t) > 50 || ($h !== $this->host && $h !== 'www.' . $this->host) || str_contains($u, '#')) {
+                continue;
+            }
+            $out[rtrim($u, '/')] ??= [$t, $u];
+            if (count($out) >= $max) {
+                break;
+            }
+        }
+        return array_values($out);
+    }
+
+    private function exampleTitle(): string
+    {
+        $h1 = $this->h1();
+        $base = $h1 && stripos($h1, (string)$this->siteName) === false ? $h1 : ($this->en() ? 'What you offer in Place' : 'Wat je aanbiedt in Plaats');
+        $t = $this->cut($base, 57 - mb_strlen((string)$this->siteName));
+        return $t . ' | ' . $this->siteName;
+    }
+
+    private function exampleDescription(): string
+    {
+        $intro = $this->intro();
+        $cta = $this->en() ? ' Contact us today.' : ' Neem vandaag contact op.';
+        $start = $this->siteName . ': ';
+        $body = $intro ?: ($this->h1() ?: ($this->en() ? 'what you do, for whom and where' : 'wat je doet, voor wie en waar'));
+        // hele zinnen zolang ze passen
+        $txt = $start;
+        foreach (preg_split('/(?<=[.!?])\s+/u', $body) as $sent) {
+            if (mb_strlen($txt . $sent) > 158) {
+                break;
+            }
+            $txt .= $sent . ' ';
+        }
+        $txt = trim($txt);
+        if ($txt === trim($start)) {
+            $txt = $this->cut($start . $body, 150) . '…';
+            return $txt;
+        }
+        $txt = rtrim($txt, '.') . '.';
+        return mb_strlen($txt . $cta) <= 160 ? $txt . $cta : $txt;
+    }
+
+    private function exampleLlms(): string
+    {
+        $desc = (string)$this->attr('//meta[translate(@name,"DESCRIPTION","description")="description"]', 'content');
+        $summary = mb_strlen($desc) >= 70 ? $desc : ($this->intro() ?: ($desc ?: 'VUL-IN: wat jullie doen, voor wie en waar.'));
+        $en = $this->en();
+        $lines = ["# {$this->siteName}", '', '> ' . $this->cut($summary, 300), ''];
+        $intro = $this->intro();
+        if ($intro && $intro !== $summary) {
+            $lines[] = $this->cut($intro, 400);
+            $lines[] = '';
+        }
+        $nav = $this->navLinks();
+        if ($nav) {
+            $lines[] = $en ? '## Main pages' : "## Belangrijkste pagina's";
+            $lines[] = '';
+            foreach ($nav as [$t, $u]) {
+                $lines[] = "- [{$t}]({$u}): " . ($en ? 'VUL-IN short description' : 'VUL-IN korte omschrijving');
+            }
+            $lines[] = '';
+        }
+        $lines[] = $en ? '## Contact' : '## Contact';
+        $lines[] = '';
+        $lines[] = "- Website: {$this->origin}/";
+        if ($this->phone) {
+            $lines[] = ($en ? '- Phone: ' : '- Telefoon: ') . $this->phone;
+        }
+        if ($this->email) {
+            $lines[] = '- E-mail: ' . $this->email;
+        }
+        return implode("\n", $lines);
+    }
+
+    /** "se-wireless-v8mc2-1024x683.jpg" -> "SE wireless v8mc2" */
+    private function altFromFile(string $f): string
+    {
+        $n = preg_replace('/\.[a-z0-9]+$/i', '', $f);
+        $n = preg_replace('/-\d+x\d+$|-scaled$|-e\d{10,}$/', '', $n);
+        $n = trim(preg_replace('/[-_]+/', ' ', $n));
+        return mb_strlen($n) < 4 || preg_match('/^(img|dsc|image|photo)?\s?\d+$/i', $n) ? 'VUL-IN: beschrijf wat er op de foto staat' : ucfirst($n);
+    }
+
     /** Hoe pas je het niveau van een kop aan in de editor van deze site? */
     private function headingHow(string $level = 'het juiste niveau'): string
     {
@@ -571,11 +696,12 @@ final class Checker
         if ($title === '') {
             $this->add('seo', $G, 'title', 'Paginatitel', 'bad', 'Geen <title> gevonden', [
                 $whereTitle,
-                'Schrijf een unieke titel van 30 tot 60 tekens: belangrijkste zoekwoord vooraan, merknaam achteraan, bijv. "Dienst in Plaats | ' . $this->siteName . '".',
+                'Schrijf een unieke titel van 30 tot 60 tekens, belangrijkste zoekwoord vooraan en merknaam achteraan. Voorbeeld op basis van je pagina:' . "\n" . $this->exampleTitle(),
             ], 3);
         } elseif ($tl < 30 || $tl > 60) {
             $this->add('seo', $G, 'title', 'Paginatitel', 'warn', "\"{$title}\" ({$tl} tekens)", [
-                $tl < 30 ? "De titel is {$tl} tekens; Google toont er ongeveer 60. Benut die ruimte: voeg toe wat je doet en waar, bijv. \"{$title} | Dienst in Plaats\"." : 'De titel is ' . $tl . ' tekens; Google kapt af na ongeveer 60. Zichtbaar blijft: "' . mb_substr($title, 0, 57) . '…". Kort hem in of zet de merknaam achteraan.',
+                $tl < 30 ? "De titel is {$tl} tekens; Google toont er ongeveer 60. Benut die ruimte: voeg toe wat je doet en waar." : 'De titel is ' . $tl . ' tekens; Google kapt af na ongeveer 60. Zichtbaar blijft: "' . mb_substr($title, 0, 57) . '…". Kort hem in of zet de merknaam achteraan.',
+                'Voorbeeld op basis van je pagina (pas aan naar je belangrijkste zoekwoord):' . "\n" . $this->exampleTitle(),
                 $whereTitle,
             ], 3);
         } else {
@@ -596,11 +722,12 @@ final class Checker
         if ($desc === '') {
             $this->add('seo', $G, 'description', 'Meta description', 'bad', 'Geen meta description', [
                 $whereDesc,
-                'Schrijf 120 tot 160 tekens: wat vindt de bezoeker hier, voor wie, waar, en sluit af met een aansporing. Voorbeeld: "' . $this->siteName . ': [wat je doet] in [plaats/regio]. [Belangrijkste voordeel]. Bekijk het aanbod of neem contact op."',
+                'Schrijf 120 tot 160 tekens: wat vindt de bezoeker hier, voor wie, waar, en sluit af met een aansporing. Voorbeeld, samengesteld uit de tekst op je pagina:' . "\n" . $this->exampleDescription(),
             ], 2);
         } elseif ($dl < 70 || $dl > 160) {
             $this->add('seo', $G, 'description', 'Meta description', 'warn', "{$dl} tekens: \"{$desc}\"", [
                 $dl < 70 ? "De description is {$dl} tekens; Google toont er tot ongeveer 160. Vul aan met wat je onderscheidt (specialisme, regio, voordeel) en een aansporing." : "De description is {$dl} tekens, " . ($dl - 160) . ' te veel. Google toont ongeveer: "' . mb_substr($desc, 0, 155) . '…". Haal een paar woorden weg zodat de hele zin zichtbaar blijft.',
+                $dl < 70 ? 'Voorbeeld, samengesteld uit de tekst op je pagina (controleer en pas aan):' . "\n" . $this->exampleDescription() : 'Voorbeeld van een ingekorte versie (max. 160 tekens):' . "\n" . $this->cut($desc, 157) . '.',
                 $whereDesc,
             ], 2);
         } else {
@@ -752,7 +879,7 @@ final class Checker
             $this->add('seo', $G, 'alt', 'Alt-teksten afbeeldingen', count($noAlt) / count($imgs) > 0.3 ? 'bad' : 'warn', count($noAlt) . ' van ' . count($imgs) . ' afbeeldingen zonder alt', [
                 'Geef elke inhoudelijke afbeelding een korte, beschrijvende alt-tekst (wat staat erop, eventueel met zoekwoord).',
                 'Gebruik alt="" alleen voor puur decoratieve afbeeldingen.',
-                'Het gaat om deze bestanden (zie de lijst hieronder): ' . implode(', ', array_slice($noAlt, 0, 8)) . (count($noAlt) > 8 ? ' en meer' : '') . '.',
+                'Het gaat om deze bestanden. Voorstel voor de alt-tekst op basis van de bestandsnaam (controleer of het klopt met wat er op de foto staat):' . "\n" . implode("\n", array_map(fn($f) => $f . '  ->  ' . $this->altFromFile($f), array_slice($noAlt, 0, 15))),
                 $this->isWp ? 'Waar: ' . $this->editHome() . ' Klik op de afbeelding en vul ' . ($this->builder === 'Elementor' ? 'in het linkerpaneel bij de afbeelding (of via "Media kiezen") het veld "Alternatieve tekst" in.' : 'in de zijbalk rechts het veld "Alternatieve tekst" in.') . ' Staat de afbeelding in de header/footer of een slider, zoek hem dan op bestandsnaam in Media > Bibliotheek en vul daar "Alternatieve tekst" in; let op dat sommige blokken die pas overnemen als je de afbeelding opnieuw kiest.' : 'Waar: voeg in het template of CMS bij elke <img> een alt="..." toe.',
             ], 1, array_slice($noAlt, 0, 30));
         }
@@ -971,7 +1098,8 @@ final class Checker
             $first = array_slice(array_values(array_filter(array_map('trim', preg_split('/\r\n|\n/', $l['body'])))), 0, 4);
             $this->add('geo', $G, 'llms', 'llms.txt', $hasH1 ? 'good' : 'warn', 'Aanwezig (' . strlen($l['body']) . ' bytes, ' . $links . ' links)' . ($hasH1 ? '' : ', maar zonder # titel'), $hasH1 ? [] : [
                 'Volgens de standaard (llmstxt.org) begint het bestand met één regel "# Naam", gevolgd door een korte samenvatting met ">". Jouw bestand begint nu met: "' . ($first[0] ?? '') . '".',
-                "Maak de eerste regels zo:\n# {$this->siteName}\n> Eén of twee zinnen: wat jullie doen, voor wie en waar.",
+                "Zet deze regels bovenaan het bestand (de rest kan blijven staan):\n# {$this->siteName}\n\n> " . $this->cut((string)($this->attr('//meta[translate(@name,\"DESCRIPTION\",\"description\")=\"description\"]', 'content') ?: 'VUL-IN: wat jullie doen, voor wie en waar.'), 300) . "\n",
+                "Of vervang het hele bestand door deze opzet, gemaakt van je eigen site (menu, beschrijving, contactgegevens; vul de omschrijvingen aan):\n" . $this->exampleLlms(),
                 $this->cms([
                     'yoast' => 'Waar: wordt het bestand door Yoast gemaakt (Yoast SEO > Instellingen > Site-functies > llms.txt)? Dan bepaalt Yoast de opbouw; zet anders een eigen bestand llms.txt via FTP in de webroot (public_html) en zet de Yoast-functie uit.',
                     'rankmath' => 'Waar: wordt het bestand door Rank Math gemaakt (Rank Math > Algemene instellingen > llms.txt)? Pas het daar aan; anders staat het als bestand in de webroot (public_html), te bewerken via FTP.',
@@ -982,7 +1110,7 @@ final class Checker
         } else {
             $this->add('geo', $G, 'llms', 'llms.txt', 'warn', 'Geen /llms.txt', [
                 'Maak een bestand /llms.txt (Markdown) in de hoofdmap. Het is een nog niet officiële, maar groeiende standaard die AI-tools een samenvatting en een kaart van je site geeft.',
-                "Opbouw:\n# {$this->siteName}\n> Eén of twee zinnen: wat doe je, voor wie, waar.\n\n## Diensten\n- [Dienst A](https://{$this->host}/dienst-a): korte omschrijving\n\n## Contact\n- [Contact](https://{$this->host}/contact): adres, telefoon, openingstijden",
+                "Voorbeeld, gemaakt van je eigen site (menu, beschrijving, contactgegevens). Vul de omschrijvingen per pagina aan en sla op als llms.txt:\n" . $this->exampleLlms(),
                 $this->cms([
                     'yoast' => 'Waar: Yoast SEO kan dit automatisch: Yoast SEO > Instellingen > Site-functies > zet "llms.txt" aan. Of upload een eigen bestand via FTP naar de webroot (public_html).',
                     'rankmath' => 'Waar: Rank Math kan dit automatisch: Rank Math > Dashboard > Modules > zet "LLMS Txt" aan en stel het in bij Algemene instellingen. Of upload een eigen bestand via FTP naar de webroot (public_html).',
@@ -1042,7 +1170,9 @@ final class Checker
         $questions = $this->xp ? count(array_filter($this->q('//h2|//h3|//summary|//dt'), fn($n) => str_ends_with($this->text($n), '?'))) : 0;
         $this->add('geo', $G, 'faq', 'Vraag-en-antwoord-content', ($hasFaq || $questions >= 3) ? 'good' : 'warn', ($hasFaq ? 'FAQ-schema aanwezig. ' : '') . "{$questions} koppen geformuleerd als vraag", ($hasFaq || $questions >= 3) ? [] : [
             'AI-antwoorden citeren graag pagina\'s die concrete vragen beantwoorden. Zet op de homepage (of een aparte FAQ-pagina) 4 tot 8 echte klantvragen, elk als kop met een kort, feitelijk antwoord van 2 tot 4 zinnen eronder.',
-            'Goede vragen komen uit e-mails en telefoontjes van klanten, bijv. "Wat kost het?", "Hoe snel kan het?", "Werken jullie ook in [regio]?", "Wat heb ik nodig om te beginnen?".',
+            'Goede vragen komen uit e-mails en telefoontjes van klanten. Voorbeeldopzet (vervang de antwoorden door je eigen feiten; concrete getallen en namen worden het vaakst geciteerd):' . "\n" . ($this->en()
+                ? "What does {$this->siteName} do?\n  VUL-IN: one or two sentences: what you offer, for whom, where.\n\nWhat does it cost?\n  VUL-IN: price indication or how pricing works.\n\nHow quickly can you deliver / help?\n  VUL-IN: lead time, opening hours, same-day options.\n\nWhich area do you serve?\n  VUL-IN: cities, regions or countries.\n\nHow do I get started?\n  VUL-IN: steps, and how to contact you" . ($this->phone ? " (phone {$this->phone})" : '') . '.'
+                : "Wat doet {$this->siteName}?\n  VUL-IN: één of twee zinnen: wat je aanbiedt, voor wie en waar.\n\nWat kost het?\n  VUL-IN: prijsindicatie of hoe de prijs tot stand komt.\n\nHoe snel kunnen jullie leveren of helpen?\n  VUL-IN: levertijd, openingstijden, spoedmogelijkheden.\n\nIn welke regio werken jullie?\n  VUL-IN: plaatsen, regio's of landen.\n\nHoe begin ik?\n  VUL-IN: stappen, en hoe je contact opneemt" . ($this->phone ? " (telefoon {$this->phone})" : '') . '.'),
             $this->cms([
                 'yoast' => 'Waar: ' . $this->editHome(false) . ' Voeg het blok "Yoast FAQ" toe (zoek op "FAQ" in de blokken); dat maakt automatisch FAQPage-schema aan.' . ($this->builder === 'Elementor' ? ' Let op: dat blok werkt niet binnen Elementor. Maak de FAQ dan op een aparte pagina in de blokeditor en link ernaar vanaf de homepage.' : ''),
                 'rankmath' => 'Waar: ' . $this->editHome(false) . ' Voeg het blok "FAQ by Rank Math" toe; dat maakt automatisch FAQPage-schema aan.' . ($this->builder === 'Elementor' ? ' In Elementor: gebruik de Rank Math FAQ-widget of een Accordion-widget.' : ''),
