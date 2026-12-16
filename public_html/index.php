@@ -106,10 +106,10 @@ $date = fn($d) => $d ? date('d-m-Y H:i', strtotime($d)) : '';
 <main class="wrap">
   <section id="progress" hidden><h2 id="ptitle">Bezig…</h2><ul id="steps"></ul></section>
   <section id="report" hidden></section>
-  <section id="history">
-    <h2>Laatste rapporten</h2>
+  <details id="history" class="fold">
+    <summary><h2>Laatste rapporten <span class="tag" id="hcount"></span></h2></summary>
     <div id="hist" class="hist"><p class="muted">Nog geen rapporten.</p></div>
-  </section>
+  </details>
 </main>
 <script src="<?= $asset('app.js') ?>"></script>
 

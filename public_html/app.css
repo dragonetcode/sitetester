@@ -93,3 +93,7 @@ button.danger{background:var(--bad);color:#fff}
 .hrow.grow{grid-template-columns:minmax(0,1.6fr) repeat(5,minmax(44px,.5fr)) minmax(150px,auto)}
 @media(max-width:600px){.hrow.grow{grid-template-columns:minmax(0,1fr) repeat(3,40px)}.hrow.grow .acts{grid-column:1/-1;justify-content:flex-start}.page h1{font-size:30px}}
 @media print{.menu{display:none}}
+.fold>summary{list-style:none;cursor:pointer}.fold>summary::-webkit-details-marker{display:none}
+.fold>summary h2{display:flex;align-items:center;gap:8px}.fold>summary h2::before{content:'▸';font-size:.7em;color:var(--mut);transition:transform .15s}
+.fold[open]>summary h2::before{transform:rotate(90deg)}
+@media (prefers-reduced-motion:reduce){.fold>summary h2::before{transition:none}}
