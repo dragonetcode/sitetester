@@ -244,10 +244,10 @@ async function loadList() {
   try {
     const j = await api({action: 'list'});
     list = j.reports;
-    if ($('#hcount')) $('#hcount').textContent = list.length;
     $('#hist').innerHTML = list.length ? `<div class="hrow hhead"><span>Website</span><span class="c">SEO</span><span class="c x">LH mob.</span><span class="c x">LH desk.</span><span class="c">GEO</span><span class="c">Sec.</span><span></span></div>` +
-      list.map(r => `<div class="hrow"><span><a href="?id=${encodeURIComponent(r.id)}"><b>${esc(r.group_title || r.host)}</b></a><br><span class="muted">${new Date(r.date).toLocaleString('nl-NL', {dateStyle: 'medium', timeStyle: 'short'})}</span></span>
+      list.slice(0, 2).map(r => `<div class="hrow"><span><a href="?id=${encodeURIComponent(r.id)}"><b>${esc(r.group_title || r.host)}</b></a><br><span class="muted">${new Date(r.date).toLocaleString('nl-NL', {dateStyle: 'medium', timeStyle: 'short'})}</span></span>
       ${[['seo', r.scores.seo], ['x', r.lh.mobile], ['x', r.lh.desktop], ['geo', r.scores.geo], ['sec', r.scores.sec]].map(([k, n]) => `<span class="c ${cls(n)} ${k === 'x' ? 'x' : ''}">${n ?? '–'}</span>`).join('')}<button type="button" class="ghost again" data-url="${esc(r.host)}" data-group="${r.group_id}" title="Opnieuw controleren">Opnieuw</button></div>`).join('')
+      + (list.length > 2 ? '<p><a href="?page=overzicht#laatste">Alle rapporten in het overzicht</a></p>' : '')
       : '<p class="muted">Nog geen rapporten.</p>';
   } catch (e) { /* lijst is niet kritisch */ }
 }
