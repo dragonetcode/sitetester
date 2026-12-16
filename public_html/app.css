@@ -97,3 +97,7 @@ button.danger{background:var(--bad);color:#fff}
 .fold>summary h2{display:flex;align-items:center;gap:8px}.fold>summary h2::before{content:'▸';font-size:.7em;color:var(--mut);transition:transform .15s}
 .fold[open]>summary h2::before{transform:rotate(90deg)}
 @media (prefers-reduced-motion:reduce){.fold>summary h2::before{transition:none}}
+#sharebox{margin-top:16px}#sharebox h3{margin-top:0}
+.sharerow{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.sharerow input{flex:1 1 280px;background:var(--bg);color:var(--ink);border-color:var(--line);padding:10px 12px;font-size:14px}
+.mailpreview pre{white-space:pre-wrap;font-size:13px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px}
+.host{margin:4px 0 0}

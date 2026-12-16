@@ -63,9 +63,60 @@ final class Store
             k VARCHAR(64) PRIMARY KEY,
             v TEXT NOT NULL
         ){$tail}");
+        if (!self::hasColumn('st_reports', 'share_token')) {
+            $p->exec('ALTER TABLE st_reports ADD COLUMN share_token VARCHAR(64) NULL');
+            $p->exec('CREATE UNIQUE INDEX st_reports_share ON st_reports (share_token)');
+        }
         if ((int)$p->query('SELECT COUNT(*) FROM st_reports')->fetchColumn() === 0) {
             self::importJson();
         }
+    }
+
+    private static function hasColumn(string $table, string $col): bool
+    {
+        if (self::$mysql) {
+            $s = self::$pdo->prepare("SHOW COLUMNS FROM {$table} LIKE ?");
+            $s->execute([$col]);
+            return (bool)$s->fetch();
+        }
+        foreach (self::$pdo->query("PRAGMA table_info({$table})")->fetchAll() as $c) {
+            if ($c['name'] === $col) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------ delen
+
+    /** Maakt (of hergebruikt) een geheime deellink-code voor een rapport. */
+    public static function share(int $id): string
+    {
+        $s = self::pdo()->prepare('SELECT share_token FROM st_reports WHERE id = ?');
+        $s->execute([$id]);
+        $t = $s->fetchColumn();
+        if ($t) {
+            return $t;
+        }
+        $t = bin2hex(random_bytes(16));
+        self::pdo()->prepare('UPDATE st_reports SET share_token = ? WHERE id = ?')->execute([$t, $id]);
+        return $t;
+    }
+
+    public static function unshare(int $id): void
+    {
+        self::pdo()->prepare('UPDATE st_reports SET share_token = NULL WHERE id = ?')->execute([$id]);
+    }
+
+    public static function reportByToken(string $token): ?array
+    {
+        if (!preg_match('/^[a-f0-9]{32}$/', $token)) {
+            return null;
+        }
+        $s = self::pdo()->prepare('SELECT id FROM st_reports WHERE share_token = ?');
+        $s->execute([$token]);
+        $id = $s->fetchColumn();
+        return $id ? self::report((int)$id) : null;
     }
 
     /** Eenmalig: oude JSON-rapporten uit storage/reports overnemen. */
@@ -224,7 +275,7 @@ final class Store
 
     public static function report(int $id): ?array
     {
-        $s = self::pdo()->prepare('SELECT r.*, g.title AS group_title FROM st_reports r JOIN st_groups g ON g.id = r.group_id WHERE r.id = ?');
+        $s = self::pdo()->prepare('SELECT r.*, g.title AS group_title, g.id AS gid FROM st_reports r JOIN st_groups g ON g.id = r.group_id WHERE r.id = ?');
         $s->execute([$id]);
         $r = $s->fetch();
         if (!$r) {
@@ -234,6 +285,7 @@ final class Store
         $data['id'] = (int)$r['id'];
         $data['group'] = ['id' => (int)$r['group_id'], 'title' => $r['group_title']];
         $data['psi'] ??= ['mobile' => null, 'desktop' => null];
+        $data['share_token'] = $r['share_token'] ?? null;
         return $data;
     }
 

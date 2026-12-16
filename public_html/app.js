@@ -6,6 +6,7 @@ const ST = {good: 'In orde', warn: 'Kan beter', bad: 'Actie nodig', info: 'Info'
 const LHN = {performance: 'Prestaties', accessibility: 'Toegankelijkheid', 'best-practices': 'Best practices', seo: 'SEO'};
 const cls = n => n == null ? 'info' : n >= 90 ? 'good' : n >= 50 ? 'warn' : 'bad';
 const clsAudit = s => s >= 0.9 ? 'good' : s >= 0.5 ? 'warn' : 'bad';
+const SHARED = document.getElementById('shared');
 let rep = null, list = [];
 const running = new Set();
 
@@ -51,8 +52,8 @@ function lhCard(strategy) {
   const p = rep.psi?.[strategy];
   const name = strategy === 'mobile' ? 'Mobiel' : 'Desktop';
   if (running.has(strategy)) return `<div class="lhcard"><h3>${name}</h3><p class="muted"><span class="spin" style="display:inline-block;vertical-align:middle"></span> Lighthouse draait via Google PageSpeed (30 tot 60 seconden)…</p></div>`;
-  if (!p) return `<div class="lhcard"><h3>${name}</h3><p class="muted">Nog niet uitgevoerd.</p><button class="ghost" data-retry="${strategy}">Lighthouse uitvoeren</button></div>`;
-  if (!p.ok) return `<div class="lhcard"><h3>${name}</h3><div class="err"><b>Lighthouse mislukt:</b> ${esc(p.error)}${p.hint ? '<p>' + esc(p.hint) + ' <a href="#sleutel">Instructie</a></p>' : ''}<p><button class="ghost" data-retry="${strategy}">Opnieuw proberen</button></p></div></div>`;
+  if (!p) return `<div class="lhcard"><h3>${name}</h3><p class="muted">Nog niet uitgevoerd.</p>${SHARED ? '' : `<button class="ghost" data-retry="${strategy}">Lighthouse uitvoeren</button>`}</div>`;
+  if (!p.ok) return `<div class="lhcard"><h3>${name}</h3><div class="err"><b>Lighthouse mislukt:</b> ${esc(p.error)}${p.hint ? '<p>' + esc(p.hint) + ' <a href="#sleutel">Instructie</a></p>' : ''}${SHARED ? '' : `<p><button class="ghost" data-retry="${strategy}">Opnieuw proberen</button></p>`}</div></div>`;
   const sc = Object.entries(LHN).map(([k, l]) => `<div class="${cls(p.scores[k])}"><b>${p.scores[k] ?? '–'}</b><span>${l}</span></div>`).join('');
   const lab = Object.entries(p.lab || {}).filter(([, v]) => v).map(([k, v]) => `<div class="${v.score == null ? 'info' : clsAudit(v.score)}"><span class="muted">${k}</span><b>${esc(v.value)}</b></div>`).join('');
   const fc = {FAST: 'good', AVERAGE: 'warn', SLOW: 'bad'};
@@ -92,9 +93,11 @@ function render() {
   const counts = c => { const r = {bad: 0, warn: 0}; rep.items.filter(i => i.cat === c).forEach(i => r[i.status] = (r[i.status] || 0) + 1); return `${r.bad} actie nodig, ${r.warn} kan beter`; };
   const d = new Date(m.scanned_at);
   $('#report').innerHTML = `
-    <div class="rhead"><div>${rep.group ? `<p class="crumb"><a href="?page=overzicht">Overzicht</a> › <a href="?page=groep&id=${rep.group.id}">${esc(rep.group.title)}</a></p>` : ''}<h2>${esc(m.host)}</h2>
+    <div class="rhead"><div>${rep.group && !SHARED ? `<p class="crumb"><a href="?page=overzicht">Overzicht</a> › <a href="?page=groep&id=${rep.group.id}">${esc(rep.group.title)}</a></p>` : ''}<h2>${esc(rep.group?.title || m.host)}</h2>
+      ${rep.group && rep.group.title !== m.host ? `<p class="muted host">${esc(m.host)}</p>` : ''}
       <div class="facts"><span>${d.toLocaleString('nl-NL', {dateStyle: 'long', timeStyle: 'short'})}</span><span>Status ${esc(m.status)}</span>${m.cms ? `<span>${esc(m.cms)}</span>` : ''}<span>Reactietijd ${Math.round(m.ttfb * 1000)} ms</span>${m.words != null ? `<span>${m.words} woorden</span>` : ''}${p ? `<span>Vergeleken met ${new Date(p.date).toLocaleDateString('nl-NL')}</span>` : ''}</div></div>
-      <div class="actions"><button class="ghost" id="copy">Kopieer als tekst</button><button class="ghost" id="print">Print / PDF</button><button id="rescan">Opnieuw controleren</button></div></div>
+      <div class="actions">${SHARED ? '' : '<button class="ghost" id="share">Delen / mailen</button>'}<button class="ghost" id="copy">Kopieer als tekst</button><button class="ghost" id="print">Print / PDF</button>${SHARED ? '' : '<button id="rescan">Opnieuw controleren</button>'}</div></div>
+    <div id="sharebox" class="card" hidden></div>
     ${m.error ? `<div class="err">${esc(m.error)}</div>` : ''}
     <div class="scores">
       ${tile('SEO on-page', s.seo, counts('seo'), '#seo', p?.scores?.seo)}
@@ -112,8 +115,68 @@ function render() {
   $('#report').hidden = false;
   $('#copy').onclick = copyText;
   $('#print').onclick = () => { document.querySelectorAll('#report details').forEach(x => x.open = true); window.print(); };
+  if (SHARED) return;
+  $('#share').onclick = toggleShare;
   $('#rescan').onclick = () => { window.scrollTo({top: 0, behavior: 'smooth'}); scan(m.input, rep.group?.id); };
   document.querySelectorAll('[data-retry]').forEach(b => b.onclick = () => runPsi(b.dataset.retry));
+}
+
+function topIssues(n = 5) {
+  const w = {bad: 2, warn: 1};
+  return rep.items.filter(i => i.status === 'bad' || (i.status === 'warn' && i.weight >= 1))
+    .sort((a, b) => (w[b.status] * b.weight) - (w[a.status] * a.weight)).slice(0, n);
+}
+
+function mailText(url) {
+  const m = rep.meta, s = rep.scores, name = rep.group?.title || m.host;
+  const lm = rep.psi?.mobile?.ok ? rep.psi.mobile.scores.performance : null;
+  const ld = rep.psi?.desktop?.ok ? rep.psi.desktop.scores.performance : null;
+  const date = new Date(m.scanned_at).toLocaleDateString('nl-NL', {dateStyle: 'long'});
+  const issues = topIssues().map((i, n) => `${n + 1}. ${i.title}: ${i.value}`).join('\n');
+  const subject = `Websitecheck ${name} (${date})`;
+  const body = `Hallo,
+
+Hierbij de resultaten van de websitecheck van ${name} (${m.host}), uitgevoerd op ${date}.
+
+Scores (0-100):
+- SEO: ${s.seo ?? '-'}
+- GEO (zichtbaarheid in AI-antwoorden): ${s.geo ?? '-'}
+- Beveiliging: ${s.sec ?? '-'}` + (lm != null || ld != null ? `
+- Snelheid (Google Lighthouse): mobiel ${lm ?? '-'}, desktop ${ld ?? '-'}` : '') + `
+
+${issues ? 'Belangrijkste verbeterpunten:\n' + issues + '\n\n' : ''}In het volledige rapport staat per punt een stappenplan met waar en hoe het aangepast kan worden:
+${url}
+
+Met vriendelijke groet,
+`;
+  return {subject, body};
+}
+
+async function toggleShare() {
+  const box = $('#sharebox');
+  if (!box.hidden) { box.hidden = true; return; }
+  box.hidden = false;
+  box.innerHTML = '<p class="muted">Deellink maken…</p>';
+  try {
+    const {url} = await api({action: 'share', id: rep.id});
+    const {subject, body} = mailText(url);
+    const mailto = 'mailto:?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+    box.innerHTML = `<h3>Rapport delen</h3>
+      <p class="muted">Iedereen met deze link kan dit rapport bekijken, zonder in te loggen. De link is niet te raden en je kunt hem altijd intrekken.</p>
+      <div class="sharerow"><input id="shareurl" readonly value="${esc(url)}"><button type="button" class="ghost" id="sharecopy">Kopieer link</button></div>
+      <div class="sharerow"><a class="btn" href="${esc(mailto)}">Mail rapport</a><button type="button" class="ghost" id="mailcopy">Kopieer mailtekst</button><button type="button" class="ghost" id="unshare">Link intrekken</button></div>
+      <details class="mailpreview"><summary>Voorbeeld van de mail</summary><pre>${esc('Onderwerp: ' + subject + '\n\n' + body)}</pre></details>`;
+    const flash = (b, t) => { const o = b.textContent; b.textContent = t; setTimeout(() => b.textContent = o, 1500); };
+    $('#sharecopy').onclick = e => navigator.clipboard.writeText(url).then(() => flash(e.target, 'Gekopieerd'));
+    $('#mailcopy').onclick = e => navigator.clipboard.writeText(subject + '\n\n' + body).then(() => flash(e.target, 'Gekopieerd'));
+    $('#unshare').onclick = async () => {
+      if (!confirm('Deellink intrekken? Wie de link al heeft, kan het rapport dan niet meer openen.')) return;
+      await api({action: 'unshare', id: rep.id});
+      box.innerHTML = '<p>De deellink is ingetrokken. Klik opnieuw op "Delen / mailen" voor een nieuwe link.</p>';
+    };
+  } catch (e) {
+    box.innerHTML = `<div class="err">${esc(e.message)}</div>`;
+  }
 }
 
 function copyText() {
@@ -197,10 +260,13 @@ document.addEventListener('click', e => {
   navigator.clipboard.writeText(b.previousElementSibling.textContent).then(() => { b.textContent = 'Gekopieerd'; setTimeout(() => b.textContent = 'Kopieer', 1500); });
 });
 
+if (SHARED) {
+  rep = JSON.parse(SHARED.textContent); rep.psi ??= {}; render();
+} else {
 {
   const h = $('#history');
-  try { h.open = localStorage.getItem('st_hist_open') === '1'; } catch (e) { /* geen opslag */ }
-  h.addEventListener('toggle', () => { try { localStorage.setItem('st_hist_open', h.open ? '1' : '0'); } catch (e) { /* */ } });
+  if (h) try { h.open = localStorage.getItem('st_hist_open') === '1'; } catch (e) { /* geen opslag */ }
+  if (h) h.addEventListener('toggle', () => { try { localStorage.setItem('st_hist_open', h.open ? '1' : '0'); } catch (e) { /* */ } });
 }
 
 $('#f').addEventListener('submit', e => { e.preventDefault(); const u = $('#u').value.trim(); if (u) scan(u); });
@@ -215,4 +281,5 @@ $('#f').addEventListener('submit', e => { e.preventDefault(); const u = $('#u').
     $('#u').value = q.get('url'); scan(q.get('url'), q.get('group'));
   }
 })();
+}
 }

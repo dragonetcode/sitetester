@@ -22,7 +22,7 @@ if (!st_authed()) {
 
 try {
     $action = $_GET['action'] ?? '';
-    if (in_array($action, ['scan', 'psi_save', 'delete_report'], true)) {
+    if (in_array($action, ['scan', 'psi_save', 'delete_report', 'share', 'unshare'], true)) {
         st_check_csrf();
     }
     switch ($action) {
@@ -77,6 +77,18 @@ try {
         case 'list':
             $g = isset($_GET['group']) ? (int)$_GET['group'] : null;
             out(['reports' => Store::reports($g ?: null), 'has_key' => (bool)(st_config()['pagespeed_key'] ?? '')]);
+
+        case 'share':
+            $id = (int)($_GET['id'] ?? 0);
+            if (!Store::report($id)) {
+                out(['error' => 'Rapport niet gevonden'], 404);
+            }
+            $base = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off' ? 'https' : 'http') . '://' . $_SERVER['HTTP_HOST'] . rtrim(dirname($_SERVER['SCRIPT_NAME']), '/');
+            out(['url' => $base . '/share.php?t=' . Store::share($id)]);
+
+        case 'unshare':
+            Store::unshare((int)($_GET['id'] ?? 0));
+            out(['ok' => true]);
 
         case 'delete_report':
             Store::deleteReport((int)($_GET['id'] ?? 0));
