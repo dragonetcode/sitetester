@@ -2,7 +2,8 @@ name: Deploy
 
 on:
   push:
-    branches: [master, test]
+    # Test-deploy staat tijdelijk uit; zet 'test' hier terug om hem aan te zetten.
+    branches: [master]
   workflow_dispatch:
 
 concurrency: deploy-${{ github.ref_name }}
@@ -13,7 +14,7 @@ jobs:
     # master -> Production, test -> Test. Secrets en variables komen uit het GitHub-environment.
     environment: ${{ github.ref_name == 'master' && 'Production' || 'Test' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: PHP-syntax controleren
         run: for f in $(find src public -name '*.php'); do php -l "$f"; done
@@ -36,12 +37,14 @@ jobs:
           FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
           FTP_PORT: ${{ secrets.FTP_PORT || vars.FTP_PORT || '21' }}
           FTP_PATH: ${{ secrets.FTP_PATH || vars.FTP_PATH }}
+          FTP_VERIFY_CERT: ${{ vars.FTP_VERIFY_CERT || 'yes' }}
         run: |
           for v in FTP_HOST FTP_USER FTP_PASSWORD FTP_PATH; do
             if [ -z "${!v}" ]; then echo "::error::$v ontbreekt in environment ${{ github.ref_name == 'master' && 'Production' || 'Test' }} (secret of variable)."; exit 1; fi
           done
           lftp -p "$FTP_PORT" -u "$FTP_USER,$FTP_PASSWORD" "$FTP_HOST" <<LFTP
           set ftp:ssl-allow true
+          set ssl:verify-certificate $FTP_VERIFY_CERT
           set ftp:passive-mode true
           set net:max-retries 3
           set net:timeout 30
